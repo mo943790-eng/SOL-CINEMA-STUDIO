@@ -1,0 +1,378 @@
+package com.solcinema.studio
+
+import android.content.Context
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+private val Night = Color(0xFF090B10)
+private val Panel = Color(0xFF171B24)
+private val Gold = Color(0xFFD6AD55)
+private val Muted = Color(0xFFAAB1BF)
+private val White = Color(0xFFF7F7F7)
+
+data class StudioProject(val name: String, val kind: String, val created: Long)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { SolCinemaApp() }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SolCinemaApp() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("sol_studio", Context.MODE_PRIVATE) }
+    var tab by remember { mutableStateOf("الرئيسية") }
+    var projects by remember { mutableStateOf(loadProjects(prefs)) }
+    var showCreate by remember { mutableStateOf(false) }
+    var projectName by remember { mutableStateOf("") }
+    var projectType by remember { mutableStateOf("فيديو سينمائي") }
+    var selectedUri by remember { mutableStateOf<Uri?>(null) }
+    var prompt by remember { mutableStateOf("") }
+    var backendUrl by remember { mutableStateOf(prefs.getString("backend_url", "") ?: "") }
+    var aiResult by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("جاهز للعمل") }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
+        selectedUri = it
+        if (it != null) status = "تم اختيار الملف بنجاح"
+    }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
+        selectedUri = it
+        if (it != null) status = "تم اختيار الفيديو بنجاح"
+    }
+
+    MaterialTheme(colorScheme = darkColorScheme(
+        primary = Gold, secondary = Gold, background = Night, surface = Panel,
+        onPrimary = Night, onBackground = White, onSurface = White
+    )) {
+        Scaffold(
+            containerColor = Night,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text("SOL CINEMA STUDIO", color = Gold, fontWeight = FontWeight.Black, fontSize = 18.sp)
+                            Text("استوديو الإنتاج السينمائي", color = Muted, fontSize = 11.sp)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Night)
+                )
+            },
+            bottomBar = {
+                NavigationBar(containerColor = Panel, contentColor = Gold) {
+                    listOf("الرئيسية", "مشاريعي", "الاستوديو", "الإعدادات").forEach { label ->
+                        NavigationBarItem(
+                            selected = tab == label,
+                            onClick = { tab = label },
+                            icon = {
+                                Icon(
+                                    when (label) {
+                                        "الرئيسية" -> Icons.Default.Home
+                                        "مشاريعي" -> Icons.Default.Folder
+                                        "الاستوديو" -> Icons.Default.Movie
+                                        else -> Icons.Default.Settings
+                                    }, contentDescription = label
+                                )
+                            },
+                            label = { Text(label, fontSize = 10.sp) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Gold, selectedTextColor = Gold,
+                                indicatorColor = Color(0xFF3A3020), unselectedIconColor = Muted,
+                                unselectedTextColor = Muted
+                            )
+                        )
+                    }
+                }
+            }
+        ) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+                when (tab) {
+                    "الرئيسية" -> HomeContent(
+                        projects.size,
+                        onCreate = { showCreate = true },
+                        onStudio = { tab = "الاستوديو" }
+                    )
+                    "مشاريعي" -> ProjectsContent(projects)
+                    "الاستوديو" -> StudioContent(
+                        selectedUri = selectedUri,
+                        prompt = prompt,
+                        onPrompt = { prompt = it },
+                        onPickImage = { imagePicker.launch("image/*") },
+                        onPickVideo = { videoPicker.launch("video/*") },
+                        onGenerate = {
+                            if (backendUrl.isBlank()) {
+                                status = "أدخل رابط خادم الذكاء الاصطناعي من الإعدادات أولاً."
+                            } else if (prompt.isBlank()) {
+                                status = "اكتب وصفاً قبل الإرسال."
+                            } else {
+                                busy = true
+                                status = "جارٍ الاتصال بخدمة الذكاء الاصطناعي..."
+                                callAi(backendUrl, prompt) { result, error ->
+                                    busy = false
+                                    aiResult = result ?: ""
+                                    status = error ?: "اكتمل الطلب."
+                                }
+                            }
+                        },
+                        busy = busy,
+                        result = aiResult,
+                        status = status
+                    )
+                    else -> SettingsContent(
+                        backendUrl = backendUrl,
+                        onUrlChange = {
+                            backendUrl = it
+                            prefs.edit().putString("backend_url", it).apply()
+                        }
+                    )
+                }
+            }
+        }
+
+        if (showCreate) {
+            AlertDialog(
+                onDismissRequest = { showCreate = false },
+                containerColor = Panel,
+                title = { Text("إنشاء مشروع جديد", color = Gold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = projectName, onValueChange = { projectName = it },
+                            label = { Text("اسم المشروع") }, singleLine = true
+                        )
+                        Text("نوع المشروع", color = Muted)
+                        listOf("فيديو سينمائي", "إعلان تجاري", "قصة قصيرة", "مشروع صور").forEach {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = projectType == it, onClick = { projectType = it })
+                                Text(it, color = White, modifier = Modifier.clickable { projectType = it })
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (projectName.isNotBlank()) {
+                            projects = projects + StudioProject(projectName.trim(), projectType, System.currentTimeMillis())
+                            saveProjects(prefs, projects)
+                            projectName = ""
+                            showCreate = false
+                            tab = "مشاريعي"
+                            status = "تم حفظ المشروع على الهاتف."
+                        }
+                    }) { Text("إنشاء", color = Gold) }
+                },
+                dismissButton = { TextButton(onClick = { showCreate = false }) { Text("إلغاء") } }
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeContent(count: Int, onCreate: () -> Unit, onStudio: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("اصنع مشاهدك بطريقتك", color = White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                Text("أدوات صناعة المحتوى السينمائي مع تحكم كامل بملفاتك ومراجعك.", color = Muted)
+                Button(onClick = onCreate, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Gold)) {
+                    Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("إنشاء مشروع", color = Night)
+                }
+                OutlinedButton(onClick = onStudio, modifier = Modifier.fillMaxWidth()) { Text("فتح الاستوديو") }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatCard("مشاريعي", count.toString(), Modifier.weight(1f))
+            StatCard("حماية الملفات", "مفعّلة", Modifier.weight(1f))
+        }
+        Text("مساحة العمل", color = Gold, fontWeight = FontWeight.Bold)
+        listOf("اختيار الصور والفيديو", "كتابة وصف المشهد", "إرسال الطلب إلى خادم الذكاء الاصطناعي").forEachIndexed { i, s ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.CheckCircle, null, tint = Gold)
+                Spacer(Modifier.width(10.dp))
+                Text("${i + 1}. $s", color = White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatCard(title: String, value: String, modifier: Modifier) {
+    Card(modifier, colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(Modifier.padding(16.dp)) {
+            Text(title, color = Muted, fontSize = 12.sp)
+            Text(value, color = Gold, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        }
+    }
+}
+
+@Composable
+private fun ProjectsContent(projects: List<StudioProject>) {
+    Text("مشاريعي", color = Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(12.dp))
+    if (projects.isEmpty()) {
+        Text("لا توجد مشاريع بعد. أنشئ مشروعك الأول من الصفحة الرئيسية.", color = Muted)
+    } else {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            items(projects.reversed()) { project ->
+                Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+                    Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Movie, null, tint = Gold)
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(project.name, color = White, fontWeight = FontWeight.Bold)
+                            Text(project.kind, color = Muted, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioContent(
+    selectedUri: Uri?, prompt: String, onPrompt: (String) -> Unit,
+    onPickImage: () -> Unit, onPickVideo: () -> Unit, onGenerate: () -> Unit,
+    busy: Boolean, result: String, status: String
+) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Text("الاستوديو الذكي", color = Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+                Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("ملفاتك المرجعية", color = White, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onPickImage, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.Image, null); Text(" صورة")
+                        }
+                        OutlinedButton(onClick = onPickVideo, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.VideoLibrary, null); Text(" فيديو")
+                        }
+                    }
+                    Text(selectedUri?.lastPathSegment ?: "لم يتم اختيار ملف", color = Muted, fontSize = 12.sp)
+                    Text("اختيار الملف لا يغيّر الأصل. لا يتم رفعه إلى الخادم في هذه النسخة الأولية.", color = Muted, fontSize = 11.sp)
+                }
+            }
+        }
+        item {
+            OutlinedTextField(
+                value = prompt, onValueChange = onPrompt,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 130.dp),
+                label = { Text("اكتب وصف المشهد أو طلب الذكاء الاصطناعي") },
+                placeholder = { Text("مثال: اكتب سيناريو إعلان سينمائي فاخر مدته 30 ثانية...") }
+            )
+        }
+        item {
+            Button(onClick = onGenerate, enabled = !busy, modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Gold)) {
+                if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Night)
+                else Icon(Icons.Default.AutoAwesome, null, tint = Night)
+                Spacer(Modifier.width(8.dp))
+                Text(if (busy) "جارٍ التنفيذ..." else "إرسال إلى الذكاء الاصطناعي", color = Night)
+            }
+        }
+        item { Text(status, color = Muted, fontSize = 12.sp) }
+        if (result.isNotBlank()) item {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+                Column(Modifier.padding(14.dp)) {
+                    Text("النتيجة", color = Gold, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    Text(result, color = White)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsContent(backendUrl: String, onUrlChange: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("الإعدادات", color = Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("رابط خادم الذكاء الاصطناعي", color = White)
+        OutlinedTextField(
+            value = backendUrl, onValueChange = onUrlChange,
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("https://your-secure-api.example.com") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            singleLine = true
+        )
+        Text("لا تضع مفتاح Gemini أو أي سر API هنا. يوضع المفتاح على الخادم فقط.", color = Muted, fontSize = 12.sp)
+        Text("الإصدار 1.0.0 • SOL CINEMA STUDIO", color = Muted, fontSize = 12.sp)
+    }
+}
+
+private fun loadProjects(prefs: android.content.SharedPreferences): List<StudioProject> {
+    return try {
+        val array = JSONArray(prefs.getString("projects", "[]"))
+        (0 until array.length()).map { i ->
+            val item = array.getJSONObject(i)
+            StudioProject(item.getString("name"), item.getString("kind"), item.getLong("created"))
+        }
+    } catch (_: Exception) { emptyList() }
+}
+
+private fun saveProjects(prefs: android.content.SharedPreferences, projects: List<StudioProject>) {
+    val array = JSONArray()
+    projects.forEach {
+        array.put(JSONObject().put("name", it.name).put("kind", it.kind).put("created", it.created))
+    }
+    prefs.edit().putString("projects", array.toString()).apply()
+}
+
+private fun callAi(baseUrl: String, prompt: String, callback: (String?, String?) -> Unit) {
+    val url = baseUrl.trimEnd('/') + "/v1/generate-text"
+    val json = JSONObject().put("prompt", prompt).toString()
+    val body = json.toRequestBody("application/json; charset=utf-8".toMediaType())
+    val request = Request.Builder().url(url).post(body).build()
+    val client = OkHttpClient.Builder().callTimeout(90, TimeUnit.SECONDS).build()
+    client.newCall(request).enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            callback(null, "تعذر الاتصال بالخادم: ${e.localizedMessage ?: "تحقق من الإنترنت والرابط"}")
+        }
+        override fun onResponse(call: Call, response: Response) {
+            response.use {
+                val text = it.body?.string().orEmpty()
+                if (!it.isSuccessful) callback(null, "الخادم أعاد خطأ HTTP ${it.code}: $text")
+                else {
+                    try {
+                        callback(JSONObject(text).optString("text", text), null)
+                    } catch (_: Exception) { callback(text, null) }
+                }
+            }
+        }
+    })
+}
