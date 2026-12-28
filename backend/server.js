@@ -1,3 +1,4 @@
+import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import { GoogleGenAI } from "@google/genai";
@@ -20,7 +21,7 @@ app.post("/v1/generate-text", async (req, res) => {
     if (prompt.length > 12000) return res.status(413).json({ error: "prompt is too long" });
 
     const response = await ai.models.generateContent({
-      model: process.env.GEMINI_TEXT_MODEL || "gemini-2.5-flash",
+      model: process.env.GEMINI_TEXT_MODEL || "gemini-3.5-flash-lite",
       contents: prompt
     });
     res.json({ text: response.text ?? "" });
