@@ -32,30 +32,82 @@ app.post("/v1/generate-text", async (req, res) => {
 });
 
 
+// Generate images through the deployed Cloudflare Workers AI FLUX Worker.
+// The Android app continues calling this same /v1/generate-image endpoint.
+const FLUX_WORKER_URL = (
+  process.env.FLUX_WORKER_URL ||
+  "https://sol-cinema-studio-flux.mo943790.workers.dev"
+).replace(/\/+$/, "");
+
 app.post("/v1/generate-image", async (req, res) => {
   try {
-    if (!ai) return res.status(503).json({error:"AI service is not configured"});
-    const prompt = String(req.body?.prompt || "").trim();
-    if (!prompt) return res.status(400).json({error:"prompt is required"});
+    const prompt = String(req.body?.prompt ?? "").trim();
+    if (!prompt) return res.status(400).json({ error: "prompt is required" });
+    if (prompt.length > 12000) return res.status(413).json({ error: "prompt is too long" });
 
-    const response = await ai.models.generateContent({
-      model: process.env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image",
-      contents: prompt,
-      config: { responseModalities: ["IMAGE"] }
+    // The Worker accepts POST / with { prompt }.
+    const workerResponse = await fetch(FLUX_WORKER_URL + "/", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+      },
+      body: JSON.stringify({ prompt }),
+      signal: AbortSignal.timeout(180000)
     });
 
-    const parts = response.candidates?.[0]?.content?.parts || [];
-    const image = parts.find(p => p.inlineData?.data);
+    const raw = await workerResponse.text();
+    let payload;
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      console.error("FLUX Worker returned non-JSON:", workerResponse.status, raw.slice(0, 400));
+      return res.status(502).json({
+        error: "FLUX image service returned an unreadable response.",
+        providerStatus: workerResponse.status
+      });
+    }
 
-    if (!image) return res.status(502).json({error:"No image returned"});
+    if (!workerResponse.ok || payload?.success === false || payload?.error) {
+      const detail = String(payload?.error || payload?.message || `HTTP ${workerResponse.status}`);
+      console.error("FLUX Worker error:", workerResponse.status, detail);
+      return res.status(502).json({
+        error: "FLUX image generation failed.",
+        details: detail
+      });
+    }
 
-    res.json({
-      imageBase64: image.inlineData.data,
-      mimeType: image.inlineData.mimeType || "image/png"
+    // Worker versions used by this project returned either image or dataURI.
+    let encoded = payload?.imageBase64 || payload?.image ||
+      payload?.dataURI || payload?.dataUri || "";
+    if (typeof encoded !== "string" || !encoded.trim()) {
+      console.error("FLUX Worker response has no image data. Keys:", Object.keys(payload || {}));
+      return res.status(502).json({ error: "FLUX service did not return image data." });
+    }
+
+    let mimeType = payload?.mimeType || payload?.mime_type || "image/jpeg";
+    const dataUriMatch = encoded.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.*)$/s);
+    if (dataUriMatch) {
+      mimeType = dataUriMatch[1];
+      encoded = dataUriMatch[2];
+    }
+
+    // Android reads the plain Base64 value from imageBase64.
+    return res.json({
+      success: true,
+      imageBase64: encoded,
+      mimeType,
+      model: payload?.model || "@cf/black-forest-labs/flux-1-schnell"
     });
   } catch (error) {
-    console.error("Image error:", error);
-    res.status(502).json({error:"Image generation failed"});
+    console.error("FLUX image generation error:", error);
+    const details = error?.name === "TimeoutError"
+      ? "FLUX image service timed out."
+      : (error?.message || "Unknown provider connection error.");
+    return res.status(502).json({
+      error: "FLUX image generation failed.",
+      details
+    });
   }
 });
 
