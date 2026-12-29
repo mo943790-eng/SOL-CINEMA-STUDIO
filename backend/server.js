@@ -32,6 +32,28 @@ app.post("/v1/generate-text", async (req, res) => {
 });
 
 
+
+// Faithfully translate image prompts before sending them to FLUX.
+async function prepareImagePrompt(originalPrompt) {
+  if (!ai) return { prompt: originalPrompt, translated: false };
+  try {
+    const response = await ai.models.generateContent({
+      model: process.env.GEMINI_TEXT_MODEL || "gemini-3.5-flash-lite",
+      contents: "Translate this image description into clear English. Preserve the exact subject, action, location and objects. Never replace or invent anything. Return only the translation:\n\n" + originalPrompt
+    });
+    const translated = String(response.text || "").trim();
+    if (!translated || translated.length > 12000)
+      return { prompt: originalPrompt, translated: false };
+    return {
+      prompt: translated + "\nFollow the description literally. Do not change the subject, action or location.",
+      translated: true
+    };
+  } catch (e) {
+    console.warn("Prompt translation unavailable:", e.message);
+    return { prompt: originalPrompt, translated: false };
+  }
+}
+
 // Generate images through the deployed Cloudflare Workers AI FLUX Worker.
 // The Android app continues calling this same /v1/generate-image endpoint.
 const FLUX_WORKER_URL = (
@@ -41,9 +63,11 @@ const FLUX_WORKER_URL = (
 
 app.post("/v1/generate-image", async (req, res) => {
   try {
-    const prompt = String(req.body?.prompt ?? "").trim();
-    if (!prompt) return res.status(400).json({ error: "prompt is required" });
-    if (prompt.length > 12000) return res.status(413).json({ error: "prompt is too long" });
+    const originalPrompt = String(req.body?.prompt ?? "").trim();
+    if (!originalPrompt) return res.status(400).json({ error: "prompt is required" });
+    if (originalPrompt.length > 12000) return res.status(413).json({ error: "prompt is too long" });
+
+    const prepared = await prepareImagePrompt(originalPrompt);
 
     // The Worker accepts POST / with { prompt }.
     const workerResponse = await fetch(FLUX_WORKER_URL + "/", {
@@ -52,7 +76,7 @@ app.post("/v1/generate-image", async (req, res) => {
         "Content-Type": "application/json",
         "Accept": "application/json"
       },
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify({ prompt: prepared.prompt }),
       signal: AbortSignal.timeout(180000)
     });
 
@@ -97,6 +121,7 @@ app.post("/v1/generate-image", async (req, res) => {
       success: true,
       imageBase64: encoded,
       mimeType,
+      promptTranslated: prepared.translated,
       model: payload?.model || "@cf/black-forest-labs/flux-1-schnell"
     });
   } catch (error) {
