@@ -1,12 +1,17 @@
 package com.solcinema.studio
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -21,6 +26,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -63,6 +71,9 @@ fun SolCinemaApp() {
     var prompt by remember { mutableStateOf("") }
     var backendUrl by remember { mutableStateOf(prefs.getString("backend_url", "") ?: "") }
     var aiResult by remember { mutableStateOf("") }
+    var generatedImage by remember { mutableStateOf<ImageBitmap?>(null) }
+    var imageBusy by remember { mutableStateOf(false) }
+    var imageStatus by remember { mutableStateOf("جاهز لتوليد الصور") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("جاهز للعمل") }
 
@@ -133,6 +144,38 @@ fun SolCinemaApp() {
                         onPrompt = { prompt = it },
                         onPickImage = { imagePicker.launch("image/*") },
                         onPickVideo = { videoPicker.launch("video/*") },
+                        onGenerateImage = {
+                            if (backendUrl.isBlank()) {
+                                imageStatus = "أدخل رابط الخادم من الإعدادات أولاً."
+                            } else if (prompt.isBlank()) {
+                                imageStatus = "اكتب وصف الصورة أولاً."
+                            } else {
+                                imageBusy = true
+                                imageStatus = "جارٍ توليد الصورة السينمائية..."
+                                callAiImage(backendUrl, prompt) { encoded, error ->
+                                    imageBusy = false
+                                    if (error != null) {
+                                        imageStatus = error
+                                    } else {
+                                        try {
+                                            val bytes = Base64.decode(encoded, Base64.DEFAULT)
+                                            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                            if (bitmap == null) {
+                                                imageStatus = "تعذر قراءة الصورة الناتجة."
+                                            } else {
+                                                generatedImage = bitmap.asImageBitmap()
+                                                imageStatus = "تم توليد الصورة بنجاح."
+                                            }
+                                        } catch (e: Exception) {
+                                            imageStatus = "خطأ في عرض الصورة: ${e.localizedMessage}"
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        imageBusy = imageBusy,
+                        generatedImage = generatedImage,
+                        imageStatus = imageStatus,
                         onGenerate = {
                             if (backendUrl.isBlank()) {
                                 status = "أدخل رابط خادم الذكاء الاصطناعي من الإعدادات أولاً."
@@ -266,7 +309,9 @@ private fun ProjectsContent(projects: List<StudioProject>) {
 @Composable
 private fun StudioContent(
     selectedUri: Uri?, prompt: String, onPrompt: (String) -> Unit,
-    onPickImage: () -> Unit, onPickVideo: () -> Unit, onGenerate: () -> Unit,
+    onPickImage: () -> Unit, onPickVideo: () -> Unit,
+    onGenerate: () -> Unit, onGenerateImage: () -> Unit,
+    imageBusy: Boolean, generatedImage: ImageBitmap?, imageStatus: String,
     busy: Boolean, result: String, status: String
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -306,6 +351,43 @@ private fun StudioContent(
             }
         }
         item { Text(status, color = Muted, fontSize = 12.sp) }
+
+        item {
+            OutlinedButton(
+                onClick = onGenerateImage,
+                enabled = !imageBusy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (imageBusy) {
+                    CircularProgressIndicator(Modifier.size(18.dp), color = Gold)
+                } else {
+                    Icon(Icons.Default.Image, null, tint = Gold)
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (imageBusy) "جارٍ توليد الصورة..." else "توليد صورة سينمائية",
+                    color = Gold
+                )
+            }
+        }
+
+        item { Text(imageStatus, color = Muted, fontSize = 12.sp) }
+
+        if (generatedImage != null) item {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("الصورة السينمائية الناتجة", color = Gold, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                    Image(
+                        bitmap = generatedImage,
+                        contentDescription = "الصورة المولدة بالذكاء الاصطناعي",
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                        contentScale = ContentScale.Fit
+                    )
+                }
+            }
+        }
+
         if (result.isNotBlank()) item {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Column(Modifier.padding(14.dp)) {
@@ -371,6 +453,60 @@ private fun callAi(baseUrl: String, prompt: String, callback: (String?, String?)
                     try {
                         callback(JSONObject(text).optString("text", text), null)
                     } catch (_: Exception) { callback(text, null) }
+                }
+            }
+        }
+    })
+}
+
+
+private fun callAiImage(
+    baseUrl: String,
+    prompt: String,
+    callback: (String?, String?) -> Unit
+) {
+    val mainHandler = Handler(Looper.getMainLooper())
+    val url = baseUrl.trimEnd('/') + "/v1/generate-image"
+    val json = JSONObject()
+        .put("prompt", prompt)
+        .put("aspectRatio", "16:9")
+        .toString()
+
+    val body = json.toRequestBody("application/json; charset=utf-8".toMediaType())
+    val request = Request.Builder().url(url).post(body).build()
+    val client = OkHttpClient.Builder()
+        .callTimeout(180, TimeUnit.SECONDS)
+        .build()
+
+    client.newCall(request).enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            mainHandler.post {
+                callback(null, "تعذر الاتصال بالخادم: ${e.localizedMessage}")
+            }
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+            response.use {
+                val text = it.body?.string().orEmpty()
+                if (!it.isSuccessful) {
+                    mainHandler.post {
+                        callback(null, "خطأ HTTP ${it.code}: $text")
+                    }
+                } else {
+                    try {
+                        val encoded = JSONObject(text).optString("imageBase64", "")
+                        if (encoded.isBlank()) {
+                            mainHandler.post {
+                                callback(null, "لم تصل صورة من الخادم.")
+                            }
+                        } else {
+                            mainHandler.post { callback(encoded, null) }
+                        }
+                    } catch (e: Exception) {
+                        mainHandler.post {
+                            callback(null, "تعذر قراءة استجابة الصورة.")
+                        }
+                    }
                 }
             }
         }

@@ -31,5 +31,33 @@ app.post("/v1/generate-text", async (req, res) => {
   }
 });
 
+
+app.post("/v1/generate-image", async (req, res) => {
+  try {
+    if (!ai) return res.status(503).json({error:"AI service is not configured"});
+    const prompt = String(req.body?.prompt || "").trim();
+    if (!prompt) return res.status(400).json({error:"prompt is required"});
+
+    const response = await ai.models.generateContent({
+      model: process.env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image",
+      contents: prompt,
+      config: { responseModalities: ["IMAGE"] }
+    });
+
+    const parts = response.candidates?.[0]?.content?.parts || [];
+    const image = parts.find(p => p.inlineData?.data);
+
+    if (!image) return res.status(502).json({error:"No image returned"});
+
+    res.json({
+      imageBase64: image.inlineData.data,
+      mimeType: image.inlineData.mimeType || "image/png"
+    });
+  } catch (error) {
+    console.error("Image error:", error);
+    res.status(502).json({error:"Image generation failed"});
+  }
+});
+
 const port = Number(process.env.PORT || 8080);
 app.listen(port, "0.0.0.0", () => console.log(`SOL backend listening on ${port}`));
