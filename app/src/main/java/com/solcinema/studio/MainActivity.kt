@@ -494,7 +494,8 @@ private fun callAiImage(
                     }
                 } else {
                     try {
-                        val encoded = JSONObject(text).optString("imageBase64", "")
+                    val responseJson = JSONObject(text)
+                    val encoded = responseJson.optString("imageBase64").ifBlank { responseJson.optString("image") }
                         if (encoded.isBlank()) {
                             mainHandler.post {
                                 callback(null, "لم تصل صورة من الخادم.")
