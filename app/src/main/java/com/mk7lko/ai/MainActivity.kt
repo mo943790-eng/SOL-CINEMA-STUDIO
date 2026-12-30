@@ -46,9 +46,9 @@ private val TrackVideo = Color(0xFF393047)
 private val TrackAudio = Color(0xFF203A32)
 private val TrackText = Color(0xFF302B43)
 
-private enum class MediaKind { VIDEO, IMAGE, AUDIO }
+enum class MediaKind { VIDEO, IMAGE, AUDIO }
 
-private data class EditorClip(
+data class EditorClip(
     val id: Long,
     val uri: Uri,
     val kind: MediaKind,
@@ -948,6 +948,7 @@ private fun Mk7lkoEditorApp() {
                     notice = "جارٍ دمج مقاطع الفيديو والصور ومسار الصوت في ملف واحد..."
                 }) {
                     Text("تصدير المشروع كاملاً")
+                }
             },
             dismissButton = {
                 TextButton(
