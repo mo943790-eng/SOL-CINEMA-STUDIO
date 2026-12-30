@@ -615,17 +615,17 @@ private fun Mk7lkoEditorApp() {
                         }
                         if (aiSourceImageUri != null) Text("تم اختيار الصورة المرجعية. لن يرفع التطبيق صورة أخرى بدلاً منها.", color = GoldAccent, fontSize = 11.sp)
                     }
-                    if (aiMode == "تحويل الصورة إلى فيديو") {
+                    if (aiMode == "تحويل النص إلى فيديو" || aiMode == "تحويل الصورة إلى فيديو") {
                         OutlinedTextField(
                             value = magicHourBackendUrl,
                             onValueChange = { magicHourBackendUrl = it },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("رابط خادم Magic Hour (HTTPS)") },
+                            label = { Text("رابط خادم MK7LKO AI (HTTPS)") },
                             placeholder = { Text("https://your-backend.example.com") },
                             singleLine = true,
                             enabled = !aiBusy
                         )
-                        Text("يجب نشر backend وإضافة MAGIC_HOUR_API_KEY في أسرار الاستضافة قبل التوليد.", color = MutedText, fontSize = 11.sp)
+                        Text(if (aiMode == "تحويل النص إلى فيديو") "يجب نشر الخادم وإضافة GEMINI_API_KEY إلى أسراره لتشغيل Gemini." else "يجب نشر الخادم وإضافة MAGIC_HOUR_API_KEY إلى أسراره لتوليد الفيديو.", color = MutedText, fontSize = 11.sp)
                     }
                     OutlinedTextField(
                         value = aiPrompt,
@@ -806,14 +806,18 @@ private fun Mk7lkoEditorApp() {
                     enabled = !aiBusy,
                     onClick = {
                         val imageToVideoMode = aiMode == "تحويل الصورة إلى فيديو"
+                        val textToVideoMode = aiMode == "تحويل النص إلى فيديو"
+                        val imageEditMode = aiMode == "تعديل وتحسين الصور"
                         if (aiPrompt.isBlank() ||
                             (imageToVideoMode && (magicHourBackendUrl.isBlank() || aiSourceImageUri == null)) ||
-                            (!imageToVideoMode && (aiEndpoint.isBlank() || aiModel.isBlank() || aiApiKey.isBlank()))
+                            (textToVideoMode && magicHourBackendUrl.isBlank()) ||
+                            (imageEditMode && (aiEndpoint.isBlank() || aiModel.isBlank() || aiApiKey.isBlank())) ||
+                            (aiMode == "تعديل وتحسين الفيديو" && (aiEndpoint.isBlank() || aiModel.isBlank() || aiApiKey.isBlank()))
                         ) {
-                            aiResult = if (imageToVideoMode) {
-                                "اختر صورة مرجعية، واكتب وصف الحركة، وأدخل رابط خادم Magic Hour المنشور."
-                            } else {
-                                "يرجى إدخال رابط AI والنموذج والمفتاح والأمر."
+                            aiResult = when {
+                                imageToVideoMode -> "اختر صورة مرجعية، واكتب وصف الحركة، وأدخل رابط خادم MK7LKO AI المنشور."
+                                textToVideoMode -> "اكتب وصف الفيديو وأدخل رابط خادم MK7LKO AI المنشور."
+                                else -> "يرجى إدخال رابط AI والنموذج والمفتاح والأمر."
                             }
                         } else {
                             aiBusy = true
@@ -864,6 +868,11 @@ private fun Mk7lkoEditorApp() {
                                     } else if (imageMode) {
                                         val output = File(context.filesDir, "ai_image_${System.currentTimeMillis()}.png")
                                         AIService.generateImage(context, config.copy(model = "gemini-3.1-flash-image"), prompt, sourceImage, output).absolutePath
+                                    } else if (textToVideoMode) {
+                                        GeminiBackendService.generateText(
+                                            backendBaseUrl = backendUrl,
+                                            prompt = "اكتب تصوراً إنتاجياً لفيديو قصير قابل للتنفيذ من الوصف التالي. أعطني المشاهد، حركة الكاميرا، الإضاءة، والمؤثرات الصوتية بشكل واضح:\n" + aiPrompt.trim()
+                                        )
                                     } else {
                                         AIEngine.execute(config, prompt)
                                     }
@@ -882,6 +891,7 @@ private fun Mk7lkoEditorApp() {
                                                     generatedImageUri = Uri.fromFile(File(value))
                                                     "تم توليد الصورة وحفظها داخل التطبيق. يمكنك إضافتها إلى الخط الزمني."
                                                 }
+                                                textToVideoMode -> "تم إنشاء خطة الفيديو بالذكاء الاصطناعي:\n$value\n\nهذه خطة نصية؛ إنشاء ملف الفيديو الفعلي يحتاج محرك توليد فيديو مفعّلاً."
                                                 else -> "رد الذكاء الاصطناعي:\n$value"
                                             }
                                         },
