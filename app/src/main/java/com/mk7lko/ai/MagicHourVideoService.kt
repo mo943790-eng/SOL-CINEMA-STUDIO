@@ -91,4 +91,22 @@ object MagicHourVideoService {
             "GET"
         )
     }
+
+    fun downloadVideo(downloadUrl: String, outputFile: java.io.File): java.io.File {
+        require(downloadUrl.startsWith("https://")) { "رابط تنزيل الفيديو غير آمن." }
+        val connection = URL(downloadUrl).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 30000
+            connection.readTimeout = 120000
+            connection.inputStream.use { input ->
+                outputFile.outputStream().use { output -> input.copyTo(output) }
+            }
+            require(outputFile.exists() && outputFile.length() > 0L) {
+                "ملف الفيديو الذي تم تنزيله فارغ."
+            }
+            return outputFile
+        } finally {
+            connection.disconnect()
+        }
+    }
 }
