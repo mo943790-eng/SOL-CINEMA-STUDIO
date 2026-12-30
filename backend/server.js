@@ -52,6 +52,57 @@ function requireGeminiKey(res) {
   return true;
 }
 
+// Gemini image generation/editing proxy. The provider key remains on the server.
+app.post("/v1/gemini/image", async (req, res) => {
+  if (!requireGeminiKey(res)) return;
+  try {
+    const prompt = String(req.body?.prompt || "").trim();
+    const model = String(req.body?.model || "gemini-3.1-flash-image");
+    const imageBase64 = String(req.body?.imageBase64 || "");
+    const mimeType = String(req.body?.mimeType || "");
+    if (!prompt) return res.status(400).json({ error: "اكتب وصف الصورة أولاً." });
+    if (!/^[a-zA-Z0-9._-]{2,80}$/.test(model)) {
+      return res.status(400).json({ error: "اسم نموذج الصور غير صالح." });
+    }
+    const parts = [{ text: "أنشئ أو عدّل الصورة حسب تعليمات المستخدم. إذا أُرفقت صورة مرجعية، حافظ على محتواها الأصلي ولا تغيّر أي عنصر لم يطلب المستخدم تغييره.\\n" + prompt }];
+    if (imageBase64) {
+      if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType)) {
+        return res.status(400).json({ error: "صيغة الصورة المرجعية يجب أن تكون JPG أو PNG أو WEBP." });
+      }
+      if (imageBase64.length > 18_000_000) return res.status(413).json({ error: "الصورة المرجعية كبيرة جداً." });
+      parts.push({ inlineData: { mimeType, data: imageBase64 } });
+    }
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts }],
+          generationConfig: { responseModalities: ["TEXT", "IMAGE"] }
+        }),
+        signal: AbortSignal.timeout(180000)
+      }
+    );
+    const data = await response.json();
+    if (!response.ok) {
+      return res.status(response.status).json({
+        error: "فشل توليد أو تعديل الصورة عبر Gemini.",
+        details: data.error?.message || "خطأ من مزود الخدمة."
+      });
+    }
+    for (const part of data.candidates?.[0]?.content?.parts || []) {
+      const inline = part.inlineData || part.inline_data;
+      if (inline?.data) {
+        return res.json({ success: true, imageBase64: inline.data, mimeType: inline.mimeType || "image/png", model });
+      }
+    }
+    return res.status(502).json({ error: "لم يرجع Gemini بيانات صورة. تحقق من دعم النموذج وحصة API." });
+  } catch (e) {
+    res.status(502).json({ error: "تعذر الاتصال بخدمة توليد الصور.", details: e.message });
+  }
+});
+
 // Gemini text proxy. The provider key remains on the server, never in the APK.
 app.post("/v1/gemini/text", async (req, res) => {
   if (!requireGeminiKey(res)) return;
