@@ -924,23 +924,9 @@ private fun Mk7lkoEditorApp() {
     if (showExportDialog) {
         AlertDialog(
             onDismissRequest = { if (!exporting) showExportDialog = false },
-            title = { Text("قص وتصدير الفيديو") },
+            title = { Text("تصدير المشروع كاملاً") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("أدخل بداية ونهاية المقطع بالثواني.")
-                    OutlinedTextField(
-                        value = trimStartSeconds,
-                        onValueChange = { trimStartSeconds = it },
-                        label = { Text("بداية القص بالثواني") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = trimEndSeconds,
-                        onValueChange = { trimEndSeconds = it },
-                        label = { Text("نهاية القص بالثواني") },
-                        singleLine = true
-                    )
-                }
+                Text("سيتم جمع مقاطع الفيديو والصور بالترتيب الظاهر في المسار المرئي، مع مسار الصوت، في ملف MP4 واحد. تبقى الملفات الأصلية كما هي.")
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -962,9 +948,6 @@ private fun Mk7lkoEditorApp() {
                     notice = "جارٍ دمج مقاطع الفيديو والصور ومسار الصوت في ملف واحد..."
                 }) {
                     Text("تصدير المشروع كاملاً")
-                }{
-                    Text("ابدأ التصدير")
-                }
             },
             dismissButton = {
                 TextButton(
