@@ -395,6 +395,7 @@ private fun Mk7lkoEditorApp() {
                             },
                             onMoveUp = { moveClipWithinTrack(clips, clip, -1) },
                             onMoveDown = { moveClipWithinTrack(clips, clip, 1) },
+                            onSplit = { splitClipInTimeline(clips, clip) { notice = it } },
                             onTrimChange = { start, end ->
                                 val index = clips.indexOfFirst { it.id == clip.id }
                                 if (index >= 0) {
@@ -419,6 +420,7 @@ private fun Mk7lkoEditorApp() {
                                 },
                                 onMoveUp = { moveClipWithinTrack(clips, clip, -1) },
                                 onMoveDown = { moveClipWithinTrack(clips, clip, 1) },
+                                onSplit = { splitClipInTimeline(clips, clip) { notice = it } },
                             onTrimChange = { start, end ->
                                 val index = clips.indexOfFirst { it.id == clip.id }
                                 if (index >= 0) {
@@ -846,6 +848,41 @@ private fun Mk7lkoEditorApp() {
 }
 
 
+private fun splitClipInTimeline(
+    clips: androidx.compose.runtime.snapshots.SnapshotStateList<EditorClip>,
+    clip: EditorClip,
+    onMessage: (String) -> Unit
+) {
+    val start = clip.trimStartMs.coerceAtLeast(0L)
+    val end = clip.trimEndMs.coerceAtMost(clip.durationMs)
+    val middle = start + (end - start) / 2L
+
+    if (clip.durationMs <= 1L || middle <= start || middle >= end) {
+        onMessage("مدة المقطع قصيرة جدًا لتقسيمها.")
+        return
+    }
+
+    val index = clips.indexOfFirst { it.id == clip.id }
+    if (index < 0) {
+        onMessage("تعذر العثور على المقطع في الخط الزمني.")
+        return
+    }
+
+    val first = clip.copy(
+        title = "${clip.title} - الجزء 1",
+        trimEndMs = middle
+    )
+    val second = clip.copy(
+        id = System.nanoTime(),
+        title = "${clip.title} - الجزء 2",
+        trimStartMs = middle
+    )
+
+    clips[index] = first
+    clips.add(index + 1, second)
+    onMessage("تم تقسيم المقطع إلى جزأين داخل الخط الزمني. الملف الأصلي لم يتغير.")
+}
+
 private fun moveClipWithinTrack(
     clips: androidx.compose.runtime.snapshots.SnapshotStateList<EditorClip>,
     clip: EditorClip,
@@ -896,6 +933,7 @@ private fun ClipRow(
     onDelete: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
+    onSplit: () -> Unit,
     onTrimChange: (Long, Long) -> Unit
 ) {
     Column(
@@ -933,6 +971,9 @@ private fun ClipRow(
             }
             TextButton(onClick = onMoveDown, contentPadding = PaddingValues(2.dp)) {
                 Text("↓", color = GoldAccent, fontSize = 16.sp)
+            }
+            TextButton(onClick = onSplit, enabled = clip.durationMs > 1L && clip.trimEndMs - clip.trimStartMs > 1L, contentPadding = PaddingValues(2.dp)) {
+                Text("تقسيم", color = GoldAccent, fontSize = 10.sp)
             }
             TextButton(onClick = onDelete, contentPadding = PaddingValues(4.dp)) {
                 Text("حذف", color = Color(0xFFFF8A80), fontSize = 11.sp)
