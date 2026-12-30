@@ -103,12 +103,13 @@ private fun Mk7lkoEditorApp() {
     }
     val clipsSnapshot = clips.toList()
     LaunchedEffect(clipsSnapshot) { saveEditorClips(context, clipsSnapshot) }
+    LaunchedEffect(textLayer) { context.getSharedPreferences("mk7lko_editor_project", android.content.Context.MODE_PRIVATE).edit().putString("text_layer", textLayer).apply() }
     var selectedClipId by remember { mutableStateOf<Long?>(null) }
     var videoView by remember { mutableStateOf<VideoView?>(null) }
     var playing by remember { mutableStateOf(false) }
     var audioPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var audioPlaying by remember { mutableStateOf(false) }
-    var textLayer by remember { mutableStateOf("") }
+    var textLayer by remember { mutableStateOf(context.getSharedPreferences("mk7lko_editor_project", android.content.Context.MODE_PRIVATE).getString("text_layer", "") ?: "") }
     var showTextDialog by remember { mutableStateOf(false) }
     var showAiStudioDialog by remember { mutableStateOf(false) }
     var aiPrompt by remember { mutableStateOf("") }
@@ -174,9 +175,10 @@ private fun Mk7lkoEditorApp() {
     }
     // استخدام منتقي الملفات العام للمحتوى الصوتي؛ بعض تطبيقات الملفات لا تعرض
     // ACTION_OPEN_DOCUMENT مع audio/* على كل الأجهزة.
-    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 val clip = createEditorClip(context, System.currentTimeMillis(), uri, MediaKind.AUDIO, "ملف صوت")
                 clips.add(clip)
                 selectedClipId = clip.id
@@ -381,7 +383,7 @@ private fun Mk7lkoEditorApp() {
                     ToolChip("＋ صورة") { imagePicker.launch(arrayOf("image/*")) }
                     ToolChip("＋ صوت") {
                         notice = "جارٍ فتح ملفات الصوت..."
-                        runCatching { audioPicker.launch("audio/*") }
+                        runCatching { audioPicker.launch(arrayOf("audio/*")) }
                             .onFailure { error ->
                                 notice = "تعذر فتح ملفات الصوت: ${error.localizedMessage ?: "خطأ غير معروف"}"
                             }
@@ -421,12 +423,11 @@ private fun Mk7lkoEditorApp() {
                             onSplit = { splitClipInTimeline(clips, clip) { notice = it } },
                             onTrimChange = { start, end ->
                                 val index = clips.indexOfFirst { it.id == clip.id }
-                                if (index >= 0) {
-                                    clips[index] = clips[index].copy(
-                                        trimStartMs = start,
-                                        trimEndMs = end
-                                    )
-                                }
+                                if (index >= 0) clips[index] = clips[index].copy(trimStartMs = start, trimEndMs = end)
+                            },
+                            onVolumeChange = { volume ->
+                                val index = clips.indexOfFirst { it.id == clip.id }
+                                if (index >= 0) clips[index] = clips[index].copy(volume = volume)
                             }
                         )
                     }
@@ -447,11 +448,12 @@ private fun Mk7lkoEditorApp() {
                             onTrimChange = { start, end ->
                                 val index = clips.indexOfFirst { it.id == clip.id }
                                 if (index >= 0) {
-                                    clips[index] = clips[index].copy(
-                                        trimStartMs = start,
-                                        trimEndMs = end
-                                    )
+                                    clips[index] = clips[index].copy(trimStartMs = start, trimEndMs = end)
                                 }
+                            },
+                            onVolumeChange = { volume ->
+                                val index = clips.indexOfFirst { it.id == clip.id }
+                                if (index >= 0) clips[index] = clips[index].copy(volume = volume)
                             }
                             )
                         }
@@ -1106,7 +1108,8 @@ private fun ClipRow(
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onSplit: () -> Unit,
-    onTrimChange: (Long, Long) -> Unit
+    onTrimChange: (Long, Long) -> Unit,
+    onVolumeChange: (Float) -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxWidth()
@@ -1172,6 +1175,10 @@ private fun ClipRow(
                 valueRange = 0f..duration,
                 modifier = Modifier.fillMaxWidth().height(34.dp)
             )
+            if (clip.kind == MediaKind.AUDIO) {
+                Text("مستوى الصوت: ${(clip.volume * 100).toInt()}%", color = GoldAccent, fontSize = 10.sp)
+                Slider(value = clip.volume.coerceIn(0f, 1f), onValueChange = onVolumeChange, valueRange = 0f..1f, modifier = Modifier.fillMaxWidth().height(30.dp))
+            }
             Text(
                 "البداية: ${clip.trimStartMs / 1000.0} ث  |  النهاية: ${clip.trimEndMs / 1000.0} ث",
                 color = GoldAccent,
