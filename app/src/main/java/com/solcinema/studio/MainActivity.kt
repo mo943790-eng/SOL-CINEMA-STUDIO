@@ -64,6 +64,7 @@ fun SolCinemaApp() {
     val prefs = remember { context.getSharedPreferences("sol_studio", Context.MODE_PRIVATE) }
     var tab by remember { mutableStateOf("الرئيسية") }
     var projects by remember { mutableStateOf(loadProjects(prefs)) }
+    var selectedProject by remember { mutableStateOf<StudioProject?>(null) }
     var showCreate by remember { mutableStateOf(false) }
     var projectName by remember { mutableStateOf("") }
     var projectType by remember { mutableStateOf("فيديو سينمائي") }
@@ -137,8 +138,12 @@ fun SolCinemaApp() {
                         onCreate = { showCreate = true },
                         onStudio = { tab = "الاستوديو" }
                     )
-                    "مشاريعي" -> ProjectsContent(projects)
+                    "مشاريعي" -> ProjectsContent(projects) { project ->
+                        selectedProject = project
+                        tab = "الاستوديو"
+                    }
                     "الاستوديو" -> StudioContent(
+                        projectName = selectedProject?.name,
                         selectedUri = selectedUri,
                         prompt = prompt,
                         onPrompt = { prompt = it },
@@ -283,7 +288,7 @@ private fun StatCard(title: String, value: String, modifier: Modifier) {
 }
 
 @Composable
-private fun ProjectsContent(projects: List<StudioProject>) {
+private fun ProjectsContent(projects: List<StudioProject>, onOpen: (StudioProject) -> Unit) {
     Text("مشاريعي", color = Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(12.dp))
     if (projects.isEmpty()) {
@@ -291,7 +296,10 @@ private fun ProjectsContent(projects: List<StudioProject>) {
     } else {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             items(projects.reversed()) { project ->
-                Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().clickable { onOpen(project) },
+                    colors = CardDefaults.cardColors(containerColor = Panel)
+                ) {
                     Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Movie, null, tint = Gold)
                         Spacer(Modifier.width(12.dp))
@@ -308,6 +316,7 @@ private fun ProjectsContent(projects: List<StudioProject>) {
 
 @Composable
 private fun StudioContent(
+    projectName: String?,
     selectedUri: Uri?, prompt: String, onPrompt: (String) -> Unit,
     onPickImage: () -> Unit, onPickVideo: () -> Unit,
     onGenerate: () -> Unit, onGenerateImage: () -> Unit,
@@ -316,6 +325,9 @@ private fun StudioContent(
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("الاستوديو الذكي", color = Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+        if (!projectName.isNullOrBlank()) item {
+            Text("المشروع الحالي: $projectName", color = White, fontWeight = FontWeight.Bold)
+        }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
