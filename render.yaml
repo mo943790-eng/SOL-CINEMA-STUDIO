@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: mk7lko-ai-magichour
+    runtime: node
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: MAGIC_HOUR_API_KEY
+        sync: false
