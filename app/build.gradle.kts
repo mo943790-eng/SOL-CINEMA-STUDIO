@@ -9,7 +9,8 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.solcinema.studio"
+        // Separate package so this build can be installed beside the existing app.
+        applicationId = "com.solcinema.studio.new"
         minSdk = 26
         targetSdk = 36
         versionCode = 1
