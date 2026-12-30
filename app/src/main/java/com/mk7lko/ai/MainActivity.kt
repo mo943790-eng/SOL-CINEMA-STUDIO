@@ -123,6 +123,7 @@ private fun Mk7lkoEditorApp() {
     var aiResult by remember { mutableStateOf("") }
     var generatedVideoUri by remember { mutableStateOf<Uri?>(null) }
     var generatedImageUri by remember { mutableStateOf<Uri?>(null) }
+    var aiSourceImageUri by remember { mutableStateOf<Uri?>(null) }
 
     var notice by remember { mutableStateOf("ابدأ بإضافة فيديو أو صورة إلى مشروعك.") }
     var showExportDialog by remember { mutableStateOf(false) }
@@ -149,6 +150,13 @@ private fun Mk7lkoEditorApp() {
         if (uri != null) {
             generatedVideoUri = uri
             aiResult = "تم اختيار فيديو AI. يمكنك معاينته أو حفظه أو إضافته للمونتاج."
+        }
+    }
+    val aiImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            aiSourceImageUri = uri
+            aiResult = "تم اختيار الصورة المرجعية. اكتب التعديلات المطلوبة ثم نفذ الأمر."
         }
     }
 
@@ -600,6 +608,12 @@ private fun Mk7lkoEditorApp() {
                         }
                     }
 
+                    if (aiMode == "تعديل وتحسين الصور") {
+                        OutlinedButton(onClick = { aiImagePicker.launch(arrayOf("image/jpeg", "image/png", "image/webp", "image/*")) }, modifier = Modifier.fillMaxWidth(), enabled = !aiBusy) {
+                            Text(if (aiSourceImageUri == null) "اختيار صورة لتعديلها" else "تغيير الصورة المرجعية")
+                        }
+                        if (aiSourceImageUri != null) Text("تم اختيار صورة مرجعية للتعديل", color = GoldAccent, fontSize = 11.sp)
+                    }
                     OutlinedTextField(
                         value = aiPrompt,
                         onValueChange = { aiPrompt = it },
@@ -809,7 +823,7 @@ private fun Mk7lkoEditorApp() {
                                 val result = runCatching {
                                     if (imageMode) {
                                         val output = File(context.filesDir, "ai_image_${System.currentTimeMillis()}.png")
-                                        AIService.generateImage(config.copy(model = "gemini-3.1-flash-image"), prompt, output).absolutePath
+                                        AIService.generateImage(context, config.copy(model = "gemini-3.1-flash-image"), prompt, aiSourceImageUri, output).absolutePath
                                     } else {
                                         AIEngine.execute(config, prompt)
                                     }
