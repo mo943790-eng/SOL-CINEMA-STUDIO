@@ -223,10 +223,10 @@ private fun Mk7lkoEditorApp() {
                     Text("استوديو تحرير الفيديو", color = MutedText, fontSize = 11.sp)
                 }
                 TextButton(onClick = {
-                    if (selected?.kind == MediaKind.VIDEO) {
+                    if (clips.any { it.kind == MediaKind.VIDEO || it.kind == MediaKind.IMAGE }) {
                         showExportDialog = true
                     } else {
-                        notice = "اختر مقطع فيديو أولاً للتصدير."
+                        notice = "أضف فيديو أو صورة إلى الخط الزمني أولاً."
                     }
                 }, enabled = !exporting) {
                     Text(if (exporting) "جارٍ التصدير..." else "تصدير", color = GoldAccent, fontWeight = FontWeight.Bold)
@@ -944,43 +944,25 @@ private fun Mk7lkoEditorApp() {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val manualStart = trimStartSeconds.toDoubleOrNull()
-                    val manualEnd = trimEndSeconds.toDoubleOrNull()
-                    val video = selected
-                    val startMs = if (video != null && video.durationMs > 0L) {
-                        video.trimStartMs
-                    } else {
-                        ((manualStart ?: -1.0) * 1000).toLong()
-                    }
-                    val endMs = if (video != null && video.durationMs > 0L) {
-                        video.trimEndMs
-                    } else {
-                        ((manualEnd ?: -1.0) * 1000).toLong()
-                    }
-                    if (video?.kind != MediaKind.VIDEO || startMs < 0L || endMs <= startMs) {
-                        notice = "أدخل أوقات قص صحيحة."
-                    } else {
-                        exporting = true
-                        showExportDialog = false
-                        val output = File(
-                            context.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES),
-                            "MK7LKO_${System.currentTimeMillis()}.mp4"
-                        )
-                        ExportEngine.trimVideo(
-                            context, video.uri,
-                            startMs,
-                            endMs,
-                            output
-                        ) { result ->
+                    exporting = true
+                    showExportDialog = false
+                    val output = File(
+                        context.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES),
+                        "MK7LKO_PROJECT_${System.currentTimeMillis()}.mp4"
+                    )
+                    ExportEngine.exportProject(context, clips.toList(), output) { result ->
+                        Handler(Looper.getMainLooper()).post {
                             exporting = false
                             result.fold(
-                                onSuccess = { notice = "تم التصدير: ${it.absolutePath}" },
-                                onFailure = { notice = "فشل التصدير: ${it.message ?: "خطأ غير معروف"}" }
+                                onSuccess = { notice = "تم تصدير المشروع كاملاً: ${it.absolutePath}" },
+                                onFailure = { notice = "فشل تصدير المشروع: ${it.message ?: "خطأ غير معروف"}" }
                             )
                         }
-                        notice = "جارٍ تجهيز الفيديو للتصدير..."
                     }
+                    notice = "جارٍ دمج مقاطع الفيديو والصور ومسار الصوت في ملف واحد..."
                 }) {
+                    Text("تصدير المشروع كاملاً")
+                }{
                     Text("ابدأ التصدير")
                 }
             },
