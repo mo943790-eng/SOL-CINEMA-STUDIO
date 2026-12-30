@@ -511,60 +511,40 @@ private fun Mk7lkoEditorApp() {
                     verticalArrangement = Arrangement.spacedBy(9.dp),
                     modifier = Modifier.verticalScroll(rememberScrollState())
                 ) {
-                    Text("إعداد اتصال الذكاء الاصطناعي", color = GoldAccent)
+                    Text("اتصال محركات الذكاء الاصطناعي", color = GoldAccent)
                     Text(
-                        "جهّزنا لك إعداد Gemini النصي. أنشئ مفتاحاً من Google AI Studio ثم الصقه أدناه. الحصة المجانية محدودة وتخضع لأهلية الحساب.",
+                        "النص والصور والفيديو تمر عبر خادم MK7LKO AI. ضع مفاتيح المزود في أسرار الخادم فقط، ولا تضعها داخل التطبيق.",
                         color = MutedText,
                         fontSize = 11.sp
                     )
-                    TextButton(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    android.content.Intent(
-                                        android.content.Intent.ACTION_VIEW,
-                                        Uri.parse("https://aistudio.google.com/apikey")
-                                    )
-                                )
-                            }.onFailure {
-                                aiResult = "تعذر فتح صفحة إنشاء المفتاح: ${it.message}"
-                            }
-                        },
-                        enabled = !aiBusy
-                    ) {
-                        Text("إنشاء مفتاح Gemini المجاني", color = GoldAccent)
+                    if (aiMode == "تعديل وتحسين الفيديو") {
+                        OutlinedTextField(
+                            value = aiEndpoint,
+                            onValueChange = { aiEndpoint = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("رابط API لتحليل الفيديو") },
+                            placeholder = { Text("https://.../v1/chat/completions") },
+                            singleLine = true,
+                            enabled = !aiBusy
+                        )
+                        OutlinedTextField(
+                            value = aiModel,
+                            onValueChange = { aiModel = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("اسم النموذج") },
+                            singleLine = true,
+                            enabled = !aiBusy
+                        )
+                        OutlinedTextField(
+                            value = aiApiKey,
+                            onValueChange = { aiApiKey = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("مفتاح API") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            enabled = !aiBusy
+                        )
                     }
-
-                    OutlinedTextField(
-                        value = aiEndpoint,
-                        onValueChange = { aiEndpoint = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("رابط API") },
-                        placeholder = {
-                            Text("https://.../v1/chat/completions")
-                        },
-                        singleLine = true,
-                        enabled = !aiBusy
-                    )
-
-                    OutlinedTextField(
-                        value = aiModel,
-                        onValueChange = { aiModel = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("اسم النموذج") },
-                        singleLine = true,
-                        enabled = !aiBusy
-                    )
-
-                    OutlinedTextField(
-                        value = aiApiKey,
-                        onValueChange = { aiApiKey = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("مفتاح API") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        enabled = !aiBusy
-                    )
 
                     if (aiResult.isNotBlank()) {
                         Text(aiResult, color = GoldAccent, fontSize = 12.sp)
@@ -615,7 +595,7 @@ private fun Mk7lkoEditorApp() {
                         }
                         if (aiSourceImageUri != null) Text("تم اختيار الصورة المرجعية. لن يرفع التطبيق صورة أخرى بدلاً منها.", color = GoldAccent, fontSize = 11.sp)
                     }
-                    if (aiMode == "تحويل النص إلى فيديو" || aiMode == "تحويل الصورة إلى فيديو") {
+                    if (aiMode == "تحويل النص إلى فيديو" || aiMode == "تحويل الصورة إلى فيديو" || aiMode == "تعديل وتحسين الصور") {
                         OutlinedTextField(
                             value = magicHourBackendUrl,
                             onValueChange = { magicHourBackendUrl = it },
@@ -625,7 +605,15 @@ private fun Mk7lkoEditorApp() {
                             singleLine = true,
                             enabled = !aiBusy
                         )
-                        Text(if (aiMode == "تحويل النص إلى فيديو") "يجب نشر الخادم وإضافة GEMINI_API_KEY إلى أسراره لتشغيل Gemini." else "يجب نشر الخادم وإضافة MAGIC_HOUR_API_KEY إلى أسراره لتوليد الفيديو.", color = MutedText, fontSize = 11.sp)
+                        Text(
+                            when (aiMode) {
+                                "تحويل النص إلى فيديو" -> "أضف GEMINI_API_KEY إلى أسرار الخادم."
+                                "تعديل وتحسين الصور" -> "أضف GEMINI_API_KEY إلى أسرار الخادم لتوليد الصورة أو تعديلها."
+                                else -> "أضف MAGIC_HOUR_API_KEY إلى أسرار الخادم لتوليد الفيديو."
+                            },
+                            color = MutedText,
+                            fontSize = 11.sp
+                        )
                     }
                     OutlinedTextField(
                         value = aiPrompt,
@@ -811,7 +799,7 @@ private fun Mk7lkoEditorApp() {
                         if (aiPrompt.isBlank() ||
                             (imageToVideoMode && (magicHourBackendUrl.isBlank() || aiSourceImageUri == null)) ||
                             (textToVideoMode && magicHourBackendUrl.isBlank()) ||
-                            (imageEditMode && (aiEndpoint.isBlank() || aiModel.isBlank() || aiApiKey.isBlank())) ||
+                            (imageEditMode && magicHourBackendUrl.isBlank()) ||
                             (aiMode == "تعديل وتحسين الفيديو" && (aiEndpoint.isBlank() || aiModel.isBlank() || aiApiKey.isBlank()))
                         ) {
                             aiResult = when {
@@ -821,7 +809,11 @@ private fun Mk7lkoEditorApp() {
                             }
                         } else {
                             aiBusy = true
-                            aiResult = if (imageToVideoMode) "جارٍ رفع الصورة وإرسال طلب الفيديو إلى Magic Hour..." else "جارٍ الاتصال بخدمة AI..."
+                            aiResult = when {
+                                imageToVideoMode -> "جارٍ رفع الصورة وإرسال طلب الفيديو إلى Magic Hour..."
+                                imageEditMode -> "جارٍ إرسال طلب توليد أو تعديل الصورة إلى Gemini..."
+                                else -> "جارٍ الاتصال بخدمة AI..."
+                            }
 
                             val config = AIConfig(
                                 endpoint = aiEndpoint.trim(),
@@ -867,7 +859,13 @@ private fun Mk7lkoEditorApp() {
                                         MagicHourVideoService.downloadVideo(downloadUrl, output).absolutePath
                                     } else if (imageMode) {
                                         val output = File(context.filesDir, "ai_image_${System.currentTimeMillis()}.png")
-                                        AIService.generateImage(context, config.copy(model = "gemini-3.1-flash-image"), prompt, sourceImage, output).absolutePath
+                                        GeminiBackendService.generateImage(
+                                            context = context,
+                                            backendBaseUrl = backendUrl,
+                                            prompt = aiPrompt.trim(),
+                                            sourceImage = sourceImage,
+                                            outputFile = output
+                                        ).absolutePath
                                     } else if (textToVideoMode) {
                                         GeminiBackendService.generateText(
                                             backendBaseUrl = backendUrl,
