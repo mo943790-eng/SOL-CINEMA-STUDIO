@@ -1,6 +1,7 @@
 package com.mk7lko.ai
 
 import android.net.Uri
+import android.media.MediaPlayer
 import android.os.Bundle
 import android.widget.ImageView
 import android.widget.VideoView
@@ -59,6 +60,8 @@ private fun Mk7lkoEditorApp() {
     var selectedClipId by remember { mutableStateOf<Long?>(null) }
     var videoView by remember { mutableStateOf<VideoView?>(null) }
     var playing by remember { mutableStateOf(false) }
+    var audioPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var audioPlaying by remember { mutableStateOf(false) }
     var textLayer by remember { mutableStateOf("") }
     var showTextDialog by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("ابدأ بإضافة فيديو أو صورة إلى مشروعك.") }
@@ -94,6 +97,13 @@ private fun Mk7lkoEditorApp() {
             notice = "تمت إضافة ملف الصوت إلى مسار الصوت."
         } else {
             notice = "لم يتم اختيار ملف صوت."
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { audioPlayer?.release() }
+            audioPlayer = null
         }
     }
 
@@ -195,14 +205,64 @@ private fun Mk7lkoEditorApp() {
                 }) { Text("↶ إعادة", color = GoldAccent) }
                 Button(
                     onClick = {
-                        val v = videoView
-                        if (v != null) {
-                            if (playing) v.pause() else v.start()
-                            playing = !playing
-                        } else notice = "اختر مقطع فيديو أولاً لتشغيله."
+                        val audioClip = selected?.takeIf { it.kind == MediaKind.AUDIO }
+                        if (audioClip != null) {
+                            val current = audioPlayer
+                            if (current != null) {
+                                runCatching {
+                                    if (current.isPlaying) {
+                                        current.pause()
+                                        audioPlaying = false
+                                    } else {
+                                        current.start()
+                                        audioPlaying = true
+                                    }
+                                }.onFailure {
+                                    notice = "تعذر تشغيل الصوت: ${it.localizedMessage ?: "خطأ غير معروف"}"
+                                }
+                            } else {
+                                runCatching {
+                                    val player = MediaPlayer()
+                                    player.setDataSource(context, audioClip.uri)
+                                    player.setOnPreparedListener { ready ->
+                                        ready.start()
+                                        audioPlaying = true
+                                        notice = "يتم تشغيل ${audioClip.title}."
+                                    }
+                                    player.setOnCompletionListener {
+                                        audioPlaying = false
+                                        notice = "انتهى تشغيل الصوت."
+                                    }
+                                    player.setOnErrorListener { _, _, _ ->
+                                        audioPlaying = false
+                                        notice = "تعذر تشغيل هذا الملف الصوتي. جرّب MP3 أو M4A."
+                                        true
+                                    }
+                                    audioPlayer = player
+                                    notice = "جارٍ تجهيز الصوت..."
+                                    player.prepareAsync()
+                                }.onFailure {
+                                    audioPlaying = false
+                                    notice = "تعذر فتح الصوت: ${it.localizedMessage ?: "خطأ غير معروف"}"
+                                }
+                            }
+                        } else {
+                            val v = videoView
+                            if (v != null) {
+                                if (playing) v.pause() else v.start()
+                                playing = !playing
+                            } else notice = "اختر مقطع فيديو أولاً لتشغيله."
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color.Black)
-                ) { Text(if (playing) "إيقاف مؤقت" else "تشغيل") }
+                ) {
+                    Text(when {
+                        selected?.kind == MediaKind.AUDIO && audioPlaying -> "إيقاف الصوت"
+                        selected?.kind == MediaKind.AUDIO -> "تشغيل الصوت"
+                        playing -> "إيقاف مؤقت"
+                        else -> "تشغيل"
+                    })
+                }
                 TextButton(onClick = { notice = "المعاينة الحالية تعرض الملف المحدد دون تعديل الملف الأصلي." }) {
                     Text("＋ إضافة", color = GoldAccent)
                 }
@@ -246,6 +306,10 @@ private fun Mk7lkoEditorApp() {
                             selected = clip.id == selectedClipId,
                             onSelect = {
                                 selectedClipId = clip.id
+                                if (clip.kind != MediaKind.AUDIO) {
+                                    runCatching { audioPlayer?.pause() }
+                                    audioPlaying = false
+                                }
                                 if (clip.kind == MediaKind.VIDEO) {
                                     playing = false
                                     notice = "تم تحديد ${clip.title} للمعاينة."
