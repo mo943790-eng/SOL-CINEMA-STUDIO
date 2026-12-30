@@ -122,6 +122,7 @@ private fun Mk7lkoEditorApp() {
     var aiBusy by remember { mutableStateOf(false) }
     var aiResult by remember { mutableStateOf("") }
     var generatedVideoUri by remember { mutableStateOf<Uri?>(null) }
+    var generatedImageUri by remember { mutableStateOf<Uri?>(null) }
 
     var notice by remember { mutableStateOf("ابدأ بإضافة فيديو أو صورة إلى مشروعك.") }
     var showExportDialog by remember { mutableStateOf(false) }
@@ -629,6 +630,24 @@ private fun Mk7lkoEditorApp() {
 
                     HorizontalDivider()
 
+                    if (generatedImageUri != null) {
+                        Text("الصورة الناتجة من AI", color = GoldAccent, fontWeight = FontWeight.Bold)
+                        Button(onClick = {
+                            val uri = generatedImageUri
+                            if (uri != null) {
+                                val clip = createEditorClip(context, System.currentTimeMillis(), uri, MediaKind.IMAGE, "صورة مولدة بالذكاء الاصطناعي")
+                                clips.add(clip)
+                                selectedClipId = clip.id
+                                aiResult = "تمت إضافة الصورة المولدة إلى الخط الزمني."
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("إضافة الصورة إلى الخط الزمني") }
+                        Button(onClick = {
+                            runCatching {
+                                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(generatedImageUri, "image/png").addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                context.startActivity(intent)
+                            }.onFailure { aiResult = "تعذرت معاينة الصورة: ${it.message}" }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("معاينة الصورة الناتجة") }
+                    }
                     Text(
                         "إدارة فيديو الذكاء الاصطناعي",
                         color = GoldAccent,
@@ -786,14 +805,25 @@ private fun Mk7lkoEditorApp() {
                             val prompt = "$aiMode\n\n$effectivePrompt"
 
                             Thread {
+                                val imageMode = aiMode == "تعديل وتحسين الصور"
                                 val result = runCatching {
-                                    AIEngine.execute(config, prompt)
+                                    if (imageMode) {
+                                        val output = File(context.filesDir, "ai_image_${System.currentTimeMillis()}.png")
+                                        AIService.generateImage(config.copy(model = "gemini-3.1-flash-image"), prompt, output).absolutePath
+                                    } else {
+                                        AIEngine.execute(config, prompt)
+                                    }
                                 }
 
                                 Handler(Looper.getMainLooper()).post {
                                     aiBusy = false
                                     aiResult = result.fold(
-                                        { "رد الذكاء الاصطناعي:\n$it" },
+                                        { value ->
+                                            if (imageMode) {
+                                                generatedImageUri = Uri.fromFile(File(value))
+                                                "تم توليد الصورة وحفظها داخل التطبيق. يمكنك إضافتها إلى الخط الزمني."
+                                            } else "رد الذكاء الاصطناعي:\n$value"
+                                        },
                                         { "تعذر تنفيذ الطلب:\n${it.message}" }
                                     )
                                 }
