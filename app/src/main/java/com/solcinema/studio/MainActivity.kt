@@ -78,6 +78,8 @@ fun SolCinemaApp() {
     var generatedImage by remember { mutableStateOf<ImageBitmap?>(null) }
     var generatedImageBytes by remember { mutableStateOf<ByteArray?>(null) }
     var imageBusy by remember { mutableStateOf(false) }
+    var referenceBusy by remember { mutableStateOf(false) }
+    var referenceAnalysis by remember { mutableStateOf("") }
     var imageStatus by remember { mutableStateOf("جاهز لتوليد الصور") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("جاهز للعمل") }
@@ -169,6 +171,24 @@ fun SolCinemaApp() {
                         onPrompt = { prompt = it },
                         onPickImage = { imagePicker.launch(arrayOf("image/*")) },
                         onPickVideo = { videoPicker.launch(arrayOf("video/*")) },
+                        onAnalyzeReference = {
+                            val uri = selectedUri
+                            if (backendUrl.isBlank()) {
+                                status = "أدخل رابط الخادم من الإعدادات أولاً."
+                            } else if (uri == null) {
+                                status = "اختر صورة مرجعية أولاً."
+                            } else {
+                                referenceBusy = true
+                                status = "جارٍ تحليل الصورة المرجعية..."
+                                analyzeReference(context, backendUrl, uri) { result, error ->
+                                    referenceBusy = false
+                                    referenceAnalysis = result.orEmpty()
+                                    status = error ?: "اكتمل تحليل الصورة المرجعية."
+                                }
+                            }
+                        },
+                        referenceBusy = referenceBusy,
+                        referenceAnalysis = referenceAnalysis,
                         onGenerateImage = {
                             if (backendUrl.isBlank()) {
                                 imageStatus = "أدخل رابط الخادم من الإعدادات أولاً."
@@ -355,6 +375,7 @@ private fun StudioContent(
     selectedUri: Uri?, prompt: String, onPrompt: (String) -> Unit,
     onPickImage: () -> Unit, onPickVideo: () -> Unit,
     onGenerate: () -> Unit, onGenerateImage: () -> Unit,
+    onAnalyzeReference: () -> Unit, referenceBusy: Boolean, referenceAnalysis: String,
     imageBusy: Boolean, generatedImage: ImageBitmap?, imageStatus: String, onSaveImage: () -> Unit,
     busy: Boolean, result: String, status: String
 ) {
@@ -377,6 +398,20 @@ private fun StudioContent(
                     }
                     Text(selectedUri?.lastPathSegment ?: "لم يتم اختيار ملف", color = Muted, fontSize = 12.sp)
                     Text("يُحفظ مرجع الملف المختار للعودة إليه بعد إغلاق التطبيق. لا يتم تعديل الأصل أو رفعه إلى الخادم حالياً.", color = Muted, fontSize = 11.sp)
+                    OutlinedButton(
+                        onClick = onAnalyzeReference,
+                        enabled = !referenceBusy && selectedUri != null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (referenceBusy) CircularProgressIndicator(Modifier.size(18.dp), color = Gold)
+                        else Icon(Icons.Default.Visibility, null, tint = Gold)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (referenceBusy) "جارٍ تحليل المرجع..." else "تحليل الصورة المرجعية", color = Gold)
+                    }
+                    if (referenceAnalysis.isNotBlank()) {
+                        Text("تحليل المرجع", color = Gold, fontWeight = FontWeight.Bold)
+                        Text(referenceAnalysis, color = White, fontSize = 13.sp)
+                    }
                 }
             }
         }
@@ -548,6 +583,52 @@ private fun callAi(baseUrl: String, prompt: String, callback: (String?, String?)
     })
 }
 
+
+
+private fun analyzeReference(
+    context: Context,
+    baseUrl: String,
+    uri: Uri,
+    callback: (String?, String?) -> Unit
+) {
+    val handler = Handler(Looper.getMainLooper())
+    Thread {
+        try {
+            val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+            if (!mime.startsWith("image/")) {
+                handler.post { callback(null, "التحليل متاح للصور فقط حالياً.") }
+                return@Thread
+            }
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw IOException("تعذر قراءة الصورة المختارة.")
+            if (bytes.size > 8 * 1024 * 1024) {
+                handler.post { callback(null, "حجم الصورة أكبر من 8 ميغابايت.") }
+                return@Thread
+            }
+            val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            val json = JSONObject()
+                .put("imageBase64", encoded)
+                .put("mimeType", mime)
+                .put("instruction", "اكتب التحليل باللغة العربية، والتزم بما يظهر في الصورة فقط.")
+                .toString()
+            val body = json.toRequestBody("application/json; charset=utf-8".toMediaType())
+            val request = Request.Builder()
+                .url(baseUrl.trimEnd('/') + "/v1/analyze-reference")
+                .post(body)
+                .build()
+            val response = OkHttpClient.Builder().callTimeout(120, TimeUnit.SECONDS).build()
+                .newCall(request).execute()
+            response.use {
+                val responseText = it.body?.string().orEmpty()
+                if (!it.isSuccessful) throw IOException("HTTP ${it.code}: $responseText")
+                val result = JSONObject(responseText).optString("text")
+                handler.post { callback(result, null) }
+            }
+        } catch (e: Exception) {
+            handler.post { callback(null, "تعذر تحليل الصورة: ${e.localizedMessage ?: "خطأ غير معروف"}") }
+        }
+    }.start()
+}
 
 private fun callAiImage(
     baseUrl: String,
