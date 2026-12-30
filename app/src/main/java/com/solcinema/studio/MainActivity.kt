@@ -1,6 +1,9 @@
 package com.solcinema.studio
 
 import android.content.Context
+import android.content.ContentValues
+import android.provider.MediaStore
+import android.os.Build
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
@@ -73,6 +76,7 @@ fun SolCinemaApp() {
     var backendUrl by remember { mutableStateOf(prefs.getString("backend_url", "") ?: "") }
     var aiResult by remember { mutableStateOf("") }
     var generatedImage by remember { mutableStateOf<ImageBitmap?>(null) }
+    var generatedImageBytes by remember { mutableStateOf<ByteArray?>(null) }
     var imageBusy by remember { mutableStateOf(false) }
     var imageStatus by remember { mutableStateOf("جاهز لتوليد الصور") }
     var busy by remember { mutableStateOf(false) }
@@ -169,6 +173,7 @@ fun SolCinemaApp() {
                                                 imageStatus = "تعذر قراءة الصورة الناتجة."
                                             } else {
                                                 generatedImage = bitmap.asImageBitmap()
+                                                generatedImageBytes = bytes
                                                 imageStatus = "تم توليد الصورة بنجاح."
                                             }
                                         } catch (e: Exception) {
@@ -181,6 +186,14 @@ fun SolCinemaApp() {
                         imageBusy = imageBusy,
                         generatedImage = generatedImage,
                         imageStatus = imageStatus,
+                        onSaveImage = {
+                            val bytes = generatedImageBytes
+                            if (bytes == null) imageStatus = "لا توجد صورة لحفظها."
+                            else {
+                                val saved = saveImageToGallery(context, bytes)
+                                imageStatus = if (saved != null) "تم حفظ الصورة في معرض الهاتف." else "تعذر حفظ الصورة. تحقق من مساحة التخزين."
+                            }
+                        },
                         onGenerate = {
                             if (backendUrl.isBlank()) {
                                 status = "أدخل رابط خادم الذكاء الاصطناعي من الإعدادات أولاً."
@@ -326,7 +339,7 @@ private fun StudioContent(
     selectedUri: Uri?, prompt: String, onPrompt: (String) -> Unit,
     onPickImage: () -> Unit, onPickVideo: () -> Unit,
     onGenerate: () -> Unit, onGenerateImage: () -> Unit,
-    imageBusy: Boolean, generatedImage: ImageBitmap?, imageStatus: String,
+    imageBusy: Boolean, generatedImage: ImageBitmap?, imageStatus: String, onSaveImage: () -> Unit,
     busy: Boolean, result: String, status: String
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -402,6 +415,13 @@ private fun StudioContent(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
                         contentScale = ContentScale.Fit
                     )
+                    Spacer(Modifier.height(10.dp))
+                    Button(onClick = onSaveImage, modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Gold)) {
+                        Icon(Icons.Default.Download, null, tint = Night)
+                        Spacer(Modifier.width(8.dp))
+                        Text("حفظ الصورة على الهاتف", color = Night)
+                    }
                 }
             }
         }
@@ -433,6 +453,32 @@ private fun SettingsContent(backendUrl: String, onUrlChange: (String) -> Unit) {
         Text("لا تضع مفتاح Gemini أو أي سر API هنا. يوضع المفتاح على الخادم فقط.", color = Muted, fontSize = 12.sp)
         Text("الإصدار 1.0.0 • SOL CINEMA STUDIO", color = Muted, fontSize = 12.sp)
     }
+}
+
+private fun saveImageToGallery(context: Context, bytes: ByteArray): Uri? {
+    return try {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "SOL_CINEMA_${System.currentTimeMillis()}.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/SOL CINEMA STUDIO")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+        val stream = resolver.openOutputStream(uri)
+        if (stream == null) {
+            resolver.delete(uri, null, null)
+            return null
+        }
+        stream.use { it.write(bytes) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val completed = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+            resolver.update(uri, completed, null, null)
+        }
+        uri
+    } catch (_: Exception) { null }
 }
 
 private fun loadProjects(prefs: android.content.SharedPreferences): List<StudioProject> {
