@@ -86,15 +86,14 @@ private fun Mk7lkoEditorApp() {
             notice = "تمت إضافة الصورة إلى الخط الزمني."
         }
     }
-    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
             val clip = EditorClip(System.currentTimeMillis(), uri, MediaKind.AUDIO, "صوت ${clips.count { it.kind == MediaKind.AUDIO } + 1}")
             clips.add(clip)
             selectedClipId = clip.id
-            notice = "تمت إضافة ملف الصوت إلى مسار الصوت. مزج الصوت والتصدير سيضافان في مرحلة محرك التصدير."
+            notice = "تمت إضافة ملف الصوت إلى مسار الصوت."
+        } else {
+            notice = "لم يتم اختيار ملف صوت."
         }
     }
 
@@ -225,7 +224,13 @@ private fun Mk7lkoEditorApp() {
                 ) {
                     ToolChip("＋ فيديو") { videoPicker.launch(arrayOf("video/*")) }
                     ToolChip("＋ صورة") { imagePicker.launch(arrayOf("image/*")) }
-                    ToolChip("＋ صوت") { audioPicker.launch(arrayOf("audio/*")) }
+                    ToolChip("＋ صوت") {
+                        notice = "جارٍ فتح ملفات الصوت..."
+                        runCatching { audioPicker.launch("audio/*") }
+                            .onFailure { error ->
+                                notice = "تعذر فتح ملفات الصوت: ${error.localizedMessage ?: "خطأ غير معروف"}"
+                            }
+                    }
                     ToolChip("＋ نص") { showTextDialog = true }
                 }
                 Spacer(Modifier.height(12.dp))
