@@ -103,13 +103,13 @@ private fun Mk7lkoEditorApp() {
     }
     val clipsSnapshot = clips.toList()
     LaunchedEffect(clipsSnapshot) { saveEditorClips(context, clipsSnapshot) }
-    LaunchedEffect(textLayer) { context.getSharedPreferences("mk7lko_editor_project", android.content.Context.MODE_PRIVATE).edit().putString("text_layer", textLayer).apply() }
     var selectedClipId by remember { mutableStateOf<Long?>(null) }
     var videoView by remember { mutableStateOf<VideoView?>(null) }
     var playing by remember { mutableStateOf(false) }
     var audioPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var audioPlaying by remember { mutableStateOf(false) }
     var textLayer by remember { mutableStateOf(context.getSharedPreferences("mk7lko_editor_project", android.content.Context.MODE_PRIVATE).getString("text_layer", "") ?: "") }
+    LaunchedEffect(textLayer) { context.getSharedPreferences("mk7lko_editor_project", android.content.Context.MODE_PRIVATE).edit().putString("text_layer", textLayer).apply() }
     var showTextDialog by remember { mutableStateOf(false) }
     var showAiStudioDialog by remember { mutableStateOf(false) }
     var aiPrompt by remember { mutableStateOf("") }
