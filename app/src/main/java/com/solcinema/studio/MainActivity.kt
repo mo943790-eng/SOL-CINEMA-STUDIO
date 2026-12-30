@@ -296,16 +296,22 @@ private fun ProjectsContent(projects: List<StudioProject>, onOpen: (StudioProjec
     } else {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             items(projects.reversed()) { project ->
-                Card(
-                    modifier = Modifier.fillMaxWidth().clickable { onOpen(project) },
-                    colors = CardDefaults.cardColors(containerColor = Panel)
-                ) {
-                    Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Movie, null, tint = Gold)
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(project.name, color = White, fontWeight = FontWeight.Bold)
-                            Text(project.kind, color = Muted, fontSize = 12.sp)
+                Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+                    Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Movie, null, tint = Gold)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(project.name, color = White, fontWeight = FontWeight.Bold)
+                                Text(project.kind, color = Muted, fontSize = 12.sp)
+                            }
+                        }
+                        Button(
+                            onClick = { onOpen(project) },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Gold)
+                        ) {
+                            Text("فتح المشروع", color = Night, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
