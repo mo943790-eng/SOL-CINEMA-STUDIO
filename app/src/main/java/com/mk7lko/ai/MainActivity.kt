@@ -114,6 +114,7 @@ private fun Mk7lkoEditorApp() {
     var aiPrompt by remember { mutableStateOf("") }
     var aiMode by remember { mutableStateOf("تحويل النص إلى فيديو") }
     // إعداد افتراضي لخدمة Gemini النصية ذات الحصة المجانية عند توفر الأهلية.
+    var magicHourBackendUrl by remember { mutableStateOf("") }
     var aiEndpoint by remember {
         mutableStateOf("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
     }
@@ -608,11 +609,23 @@ private fun Mk7lkoEditorApp() {
                         }
                     }
 
-                    if (aiMode == "تعديل وتحسين الصور") {
+                    if (aiMode == "تعديل وتحسين الصور" || aiMode == "تحويل الصورة إلى فيديو") {
                         OutlinedButton(onClick = { aiImagePicker.launch(arrayOf("image/jpeg", "image/png", "image/webp", "image/*")) }, modifier = Modifier.fillMaxWidth(), enabled = !aiBusy) {
-                            Text(if (aiSourceImageUri == null) "اختيار صورة لتعديلها" else "تغيير الصورة المرجعية")
+                            Text(if (aiSourceImageUri == null) "اختيار الصورة المرجعية" else "تغيير الصورة المرجعية")
                         }
-                        if (aiSourceImageUri != null) Text("تم اختيار صورة مرجعية للتعديل", color = GoldAccent, fontSize = 11.sp)
+                        if (aiSourceImageUri != null) Text("تم اختيار الصورة المرجعية. لن يرفع التطبيق صورة أخرى بدلاً منها.", color = GoldAccent, fontSize = 11.sp)
+                    }
+                    if (aiMode == "تحويل الصورة إلى فيديو") {
+                        OutlinedTextField(
+                            value = magicHourBackendUrl,
+                            onValueChange = { magicHourBackendUrl = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("رابط خادم Magic Hour (HTTPS)") },
+                            placeholder = { Text("https://your-backend.example.com") },
+                            singleLine = true,
+                            enabled = !aiBusy
+                        )
+                        Text("يجب نشر backend وإضافة MAGIC_HOUR_API_KEY في أسرار الاستضافة قبل التوليد.", color = MutedText, fontSize = 11.sp)
                     }
                     OutlinedTextField(
                         value = aiPrompt,
@@ -792,38 +805,65 @@ private fun Mk7lkoEditorApp() {
                 Button(
                     enabled = !aiBusy,
                     onClick = {
-                        if (aiEndpoint.isBlank() ||
-                            aiModel.isBlank() ||
-                            aiApiKey.isBlank() ||
-                            aiPrompt.isBlank()
+                        val imageToVideoMode = aiMode == "تحويل الصورة إلى فيديو"
+                        if (aiPrompt.isBlank() ||
+                            (imageToVideoMode && (magicHourBackendUrl.isBlank() || aiSourceImageUri == null)) ||
+                            (!imageToVideoMode && (aiEndpoint.isBlank() || aiModel.isBlank() || aiApiKey.isBlank()))
                         ) {
-                            aiResult = "يرجى إدخال الرابط والنموذج والمفتاح والأمر."
+                            aiResult = if (imageToVideoMode) {
+                                "اختر صورة مرجعية، واكتب وصف الحركة، وأدخل رابط خادم Magic Hour المنشور."
+                            } else {
+                                "يرجى إدخال رابط AI والنموذج والمفتاح والأمر."
+                            }
                         } else {
                             aiBusy = true
-                            aiResult = "تم الضغط على تنفيذ أمر AI. جارٍ الاتصال..."
+                            aiResult = if (imageToVideoMode) "جارٍ رفع الصورة وإرسال طلب الفيديو إلى Magic Hour..." else "جارٍ الاتصال بخدمة AI..."
 
                             val config = AIConfig(
                                 endpoint = aiEndpoint.trim(),
                                 apiKey = aiApiKey.trim(),
                                 model = aiModel.trim()
                             )
-
-                            val effectivePrompt = aiPrompt.ifBlank {
-                                when (aiMode) {
-                                    "تعديل وتحسين الصور" -> "حلّل الصورة المطلوبة واقترح تحسين الإضاءة والألوان والحدة مع الحفاظ على العناصر الأصلية."
-                                    "تحويل الصورة إلى فيديو" -> "اكتب تصوراً لتحويل صورة إلى فيديو سينمائي مع الحفاظ على محتوى الصورة."
-                                    "تعديل وتحسين الفيديو" -> "حلّل الفيديو واقترح تحسينات للمونتاج والصورة والصوت."
-                                    else -> "اكتب تصوراً لفيديو قصير بناءً على وصف المستخدم."
-                                }
-                            }
-                            val prompt = "$aiMode\n\n$effectivePrompt"
+                            val prompt = "$aiMode\n\n${aiPrompt.trim()}"
+                            val sourceImage = aiSourceImageUri
+                            val backendUrl = magicHourBackendUrl.trim()
 
                             Thread {
                                 val imageMode = aiMode == "تعديل وتحسين الصور"
                                 val result = runCatching {
-                                    if (imageMode) {
+                                    if (imageToVideoMode) {
+                                        val created = MagicHourVideoService.createFromImage(
+                                            context = context,
+                                            backendBaseUrl = backendUrl,
+                                            imageUri = sourceImage ?: throw Exception("اختر صورة مرجعية أولاً."),
+                                            prompt = aiPrompt.trim(),
+                                            durationSeconds = 3,
+                                            model = "minimax-h3",
+                                            resolution = "480p",
+                                            audio = false
+                                        )
+                                        val projectId = created.optString("projectId")
+                                        if (projectId.isBlank()) throw Exception("لم يرجع الخادم معرّف مشروع الفيديو.")
+                                        var downloadUrl = ""
+                                        var finalStatus = "queued"
+                                        for (attempt in 0 until 36) {
+                                            Thread.sleep(5000)
+                                            val state = MagicHourVideoService.getVideoStatus(backendUrl, projectId)
+                                            finalStatus = state.optString("status", "processing")
+                                            if (finalStatus.equals("complete", ignoreCase = true)) {
+                                                downloadUrl = state.optString("downloadUrl")
+                                                break
+                                            }
+                                            if (finalStatus.equals("failed", ignoreCase = true) || finalStatus.equals("error", ignoreCase = true)) {
+                                                throw Exception(state.optString("error", "فشل توليد الفيديو لدى مزود الخدمة."))
+                                            }
+                                        }
+                                        if (downloadUrl.isBlank()) throw Exception("لم يكتمل الفيديو خلال المهلة المحددة. حالة المشروع: $finalStatus")
+                                        val output = File(context.cacheDir, "mk7lko_magic_${System.currentTimeMillis()}.mp4")
+                                        MagicHourVideoService.downloadVideo(downloadUrl, output).absolutePath
+                                    } else if (imageMode) {
                                         val output = File(context.filesDir, "ai_image_${System.currentTimeMillis()}.png")
-                                        AIService.generateImage(context, config.copy(model = "gemini-3.1-flash-image"), prompt, aiSourceImageUri, output).absolutePath
+                                        AIService.generateImage(context, config.copy(model = "gemini-3.1-flash-image"), prompt, sourceImage, output).absolutePath
                                     } else {
                                         AIEngine.execute(config, prompt)
                                     }
@@ -833,12 +873,19 @@ private fun Mk7lkoEditorApp() {
                                     aiBusy = false
                                     aiResult = result.fold(
                                         { value ->
-                                            if (imageMode) {
-                                                generatedImageUri = Uri.fromFile(File(value))
-                                                "تم توليد الصورة وحفظها داخل التطبيق. يمكنك إضافتها إلى الخط الزمني."
-                                            } else "رد الذكاء الاصطناعي:\n$value"
+                                            when {
+                                                imageToVideoMode -> {
+                                                    generatedVideoUri = Uri.fromFile(File(value))
+                                                    "اكتمل توليد الفيديو عبر Magic Hour. يمكنك معاينته أو حفظه أو إضافته إلى الخط الزمني."
+                                                }
+                                                imageMode -> {
+                                                    generatedImageUri = Uri.fromFile(File(value))
+                                                    "تم توليد الصورة وحفظها داخل التطبيق. يمكنك إضافتها إلى الخط الزمني."
+                                                }
+                                                else -> "رد الذكاء الاصطناعي:\n$value"
+                                            }
                                         },
-                                        { "تعذر تنفيذ الطلب:\n${it.message}" }
+                                        { "تعذر تنفيذ الطلب:\n${it.message ?: "خطأ غير معروف"}" }
                                     )
                                 }
                             }.start()
