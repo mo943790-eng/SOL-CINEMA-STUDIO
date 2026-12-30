@@ -381,7 +381,7 @@ private fun Mk7lkoEditorApp() {
                     ToolChip("＋ صورة") { imagePicker.launch(arrayOf("image/*")) }
                     ToolChip("＋ صوت") {
                         notice = "جارٍ فتح ملفات الصوت..."
-                        runCatching { audioPicker.launch(arrayOf("audio/*")) }
+                        runCatching { audioPicker.launch("audio/*") }
                             .onFailure { error ->
                                 notice = "تعذر فتح ملفات الصوت: ${error.localizedMessage ?: "خطأ غير معروف"}"
                             }
