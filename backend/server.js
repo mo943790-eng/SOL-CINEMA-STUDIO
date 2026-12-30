@@ -7,6 +7,7 @@ app.use(express.json({ limit: "24mb" }));
 
 const API_BASE = "https://api.magichour.ai";
 const API_KEY = process.env.MAGIC_HOUR_API_KEY;
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const PORT = Number(process.env.PORT || 8080);
 
 function requireKey(res) {
@@ -42,6 +43,55 @@ async function magicHour(path, options = {}) {
 }
 
 app.get("/health", (_req, res) => res.json({ status: "ok", service: "MK7LKO AI Magic Hour" }));
+
+function requireGeminiKey(res) {
+  if (!GEMINI_API_KEY) {
+    res.status(503).json({ error: "خدمة Gemini غير مهيأة: أضف GEMINI_API_KEY إلى أسرار الخادم." });
+    return false;
+  }
+  return true;
+}
+
+// Gemini text proxy. The provider key remains on the server, never in the APK.
+app.post("/v1/gemini/text", async (req, res) => {
+  if (!requireGeminiKey(res)) return;
+  try {
+    const prompt = String(req.body?.prompt || "").trim();
+    const model = String(req.body?.model || "gemini-2.5-flash");
+    if (!prompt) return res.status(400).json({ error: "اكتب الأمر المطلوب أولاً." });
+    if (!/^[a-zA-Z0-9._-]{2,80}$/.test(model)) {
+      return res.status(400).json({ error: "اسم نموذج Gemini غير صالح." });
+    }
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.7 }
+        }),
+        signal: AbortSignal.timeout(120000)
+      }
+    );
+    const data = await response.json();
+    if (!response.ok) {
+      return res.status(response.status).json({
+        error: "فشل طلب Gemini.",
+        details: data.error?.message || "خطأ من مزود الخدمة."
+      });
+    }
+    const text = (data.candidates?.[0]?.content?.parts || [])
+      .map(part => part.text || "")
+      .join("\\n").trim();
+    if (!text) return res.status(502).json({ error: "لم يرجع Gemini نصاً." });
+    res.json({ success: true, text, model });
+  } catch (e) {
+    res.status(502).json({ error: "تعذر الاتصال بخدمة Gemini.", details: e.message });
+  }
+});
+
+
 
 // Estimate only: this endpoint does not create a project or spend credits.
 app.get("/v1/magic-hour/account", async (_req, res) => {
