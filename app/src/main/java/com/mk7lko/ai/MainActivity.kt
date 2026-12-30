@@ -109,8 +109,11 @@ private fun Mk7lkoEditorApp() {
     var showAiStudioDialog by remember { mutableStateOf(false) }
     var aiPrompt by remember { mutableStateOf("") }
     var aiMode by remember { mutableStateOf("تحويل النص إلى فيديو") }
-    var aiEndpoint by remember { mutableStateOf("") }
-    var aiModel by remember { mutableStateOf("") }
+    // إعداد افتراضي لخدمة Gemini النصية ذات الحصة المجانية عند توفر الأهلية.
+    var aiEndpoint by remember {
+        mutableStateOf("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+    }
+    var aiModel by remember { mutableStateOf("gemini-3.8-flash") }
     var aiApiKey by remember { mutableStateOf("") }
     var aiBusy by remember { mutableStateOf(false) }
     var aiResult by remember { mutableStateOf("") }
@@ -494,6 +497,28 @@ private fun Mk7lkoEditorApp() {
                     modifier = Modifier.verticalScroll(rememberScrollState())
                 ) {
                     Text("إعداد اتصال الذكاء الاصطناعي", color = GoldAccent)
+                    Text(
+                        "جهّزنا لك إعداد Gemini النصي. أنشئ مفتاحاً من Google AI Studio ثم الصقه أدناه. الحصة المجانية محدودة وتخضع لأهلية الحساب.",
+                        color = MutedText,
+                        fontSize = 11.sp
+                    )
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    android.content.Intent(
+                                        android.content.Intent.ACTION_VIEW,
+                                        Uri.parse("https://aistudio.google.com/apikey")
+                                    )
+                                )
+                            }.onFailure {
+                                aiResult = "تعذر فتح صفحة إنشاء المفتاح: ${it.message}"
+                            }
+                        },
+                        enabled = !aiBusy
+                    ) {
+                        Text("إنشاء مفتاح Gemini المجاني", color = GoldAccent)
+                    }
 
                     OutlinedTextField(
                         value = aiEndpoint,
