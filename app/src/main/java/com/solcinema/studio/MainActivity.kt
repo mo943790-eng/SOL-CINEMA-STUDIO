@@ -71,7 +71,7 @@ fun SolCinemaApp() {
     var showCreate by remember { mutableStateOf(false) }
     var projectName by remember { mutableStateOf("") }
     var projectType by remember { mutableStateOf("فيديو سينمائي") }
-    var selectedUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedUri by remember { mutableStateOf(prefs.getString("selected_reference_uri", null)?.let { Uri.parse(it) }) }
     var prompt by remember { mutableStateOf("") }
     var backendUrl by remember { mutableStateOf(prefs.getString("backend_url", "") ?: "") }
     var aiResult by remember { mutableStateOf("") }
@@ -82,13 +82,29 @@ fun SolCinemaApp() {
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("جاهز للعمل") }
 
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
-        selectedUri = it
-        if (it != null) status = "تم اختيار الملف بنجاح"
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) { }
+            selectedUri = uri
+            prefs.edit().putString("selected_reference_uri", uri.toString()).apply()
+            status = "تم اختيار الصورة وحفظ مرجعها على الهاتف."
+        }
     }
-    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
-        selectedUri = it
-        if (it != null) status = "تم اختيار الفيديو بنجاح"
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) { }
+            selectedUri = uri
+            prefs.edit().putString("selected_reference_uri", uri.toString()).apply()
+            status = "تم اختيار الفيديو وحفظ مرجعه على الهاتف."
+        }
     }
 
     MaterialTheme(colorScheme = darkColorScheme(
@@ -151,8 +167,8 @@ fun SolCinemaApp() {
                         selectedUri = selectedUri,
                         prompt = prompt,
                         onPrompt = { prompt = it },
-                        onPickImage = { imagePicker.launch("image/*") },
-                        onPickVideo = { videoPicker.launch("video/*") },
+                        onPickImage = { imagePicker.launch(arrayOf("image/*")) },
+                        onPickVideo = { videoPicker.launch(arrayOf("video/*")) },
                         onGenerateImage = {
                             if (backendUrl.isBlank()) {
                                 imageStatus = "أدخل رابط الخادم من الإعدادات أولاً."
@@ -360,7 +376,7 @@ private fun StudioContent(
                         }
                     }
                     Text(selectedUri?.lastPathSegment ?: "لم يتم اختيار ملف", color = Muted, fontSize = 12.sp)
-                    Text("اختيار الملف لا يغيّر الأصل. لا يتم رفعه إلى الخادم في هذه النسخة الأولية.", color = Muted, fontSize = 11.sp)
+                    Text("يُحفظ مرجع الملف المختار للعودة إليه بعد إغلاق التطبيق. لا يتم تعديل الأصل أو رفعه إلى الخادم حالياً.", color = Muted, fontSize = 11.sp)
                 }
             }
         }
