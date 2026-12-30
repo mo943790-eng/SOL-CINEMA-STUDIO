@@ -38,7 +38,8 @@ object ExportEngine {
                 EditedMediaItem.Builder(builder.build()).build()
             }
             val sequences = mutableListOf<EditedMediaItemSequence>()
-            sequences.add(EditedMediaItemSequence.withVideoFrom(visualItems))
+            // Keep both video and its original audio; withVideoFrom alone drops source audio.
+            sequences.add(EditedMediaItemSequence.withAudioAndVideoFrom(visualItems))
             if (audio.isNotEmpty()) {
                 val audioItems = audio.map { clip ->
                     require(clip.trimEndMs > clip.trimStartMs) { "مدة ملف الصوت غير صحيحة." }
