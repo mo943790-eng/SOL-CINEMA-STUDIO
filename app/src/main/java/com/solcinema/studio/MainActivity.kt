@@ -436,6 +436,7 @@ private fun saveProjects(prefs: android.content.SharedPreferences, projects: Lis
 }
 
 private fun callAi(baseUrl: String, prompt: String, callback: (String?, String?) -> Unit) {
+    val mainHandler = Handler(Looper.getMainLooper())
     val url = baseUrl.trimEnd('/') + "/v1/generate-text"
     val json = JSONObject().put("prompt", prompt).toString()
     val body = json.toRequestBody("application/json; charset=utf-8".toMediaType())
@@ -443,16 +444,24 @@ private fun callAi(baseUrl: String, prompt: String, callback: (String?, String?)
     val client = OkHttpClient.Builder().callTimeout(90, TimeUnit.SECONDS).build()
     client.newCall(request).enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) {
-            callback(null, "تعذر الاتصال بالخادم: ${e.localizedMessage ?: "تحقق من الإنترنت والرابط"}")
+            mainHandler.post {
+                callback(null, "تعذر الاتصال بالخادم: ${e.localizedMessage ?: "تحقق من الإنترنت والرابط"}")
+            }
         }
         override fun onResponse(call: Call, response: Response) {
             response.use {
                 val text = it.body?.string().orEmpty()
-                if (!it.isSuccessful) callback(null, "الخادم أعاد خطأ HTTP ${it.code}: $text")
-                else {
+                if (!it.isSuccessful) {
+                    mainHandler.post {
+                        callback(null, "الخادم أعاد خطأ HTTP ${it.code}: $text")
+                    }
+                } else {
                     try {
-                        callback(JSONObject(text).optString("text", text), null)
-                    } catch (_: Exception) { callback(text, null) }
+                        val generatedText = JSONObject(text).optString("text", text)
+                        mainHandler.post { callback(generatedText, null) }
+                    } catch (_: Exception) {
+                        mainHandler.post { callback(text, null) }
+                    }
                 }
             }
         }
