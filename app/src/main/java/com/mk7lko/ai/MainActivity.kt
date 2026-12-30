@@ -98,7 +98,11 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Mk7lkoEditorApp() {
     val context = LocalContext.current
-    val clips = remember { mutableStateListOf<EditorClip>() }
+    val clips = remember {
+        mutableStateListOf<EditorClip>().apply { addAll(loadEditorClips(context)) }
+    }
+    val clipsSnapshot = clips.toList()
+    LaunchedEffect(clipsSnapshot) { saveEditorClips(context, clipsSnapshot) }
     var selectedClipId by remember { mutableStateOf<Long?>(null) }
     var videoView by remember { mutableStateOf<VideoView?>(null) }
     var playing by remember { mutableStateOf(false) }
@@ -158,9 +162,10 @@ private fun Mk7lkoEditorApp() {
             notice = "تمت إضافة الصورة إلى الخط الزمني."
         }
     }
-    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            val clip = createEditorClip(context, System.currentTimeMillis(), uri, MediaKind.AUDIO, "صوت ${clips.count { it.kind == MediaKind.AUDIO } + 1}")
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            val clip = createEditorClip(context, System.currentTimeMillis(), uri, MediaKind.AUDIO, "ملف صوت")
             clips.add(clip)
             selectedClipId = clip.id
             notice = "تمت إضافة ملف الصوت إلى مسار الصوت."
@@ -361,7 +366,7 @@ private fun Mk7lkoEditorApp() {
                     ToolChip("＋ صورة") { imagePicker.launch(arrayOf("image/*")) }
                     ToolChip("＋ صوت") {
                         notice = "جارٍ فتح ملفات الصوت..."
-                        runCatching { audioPicker.launch("audio/*") }
+                        runCatching { audioPicker.launch(arrayOf("audio/*")) }
                             .onFailure { error ->
                                 notice = "تعذر فتح ملفات الصوت: ${error.localizedMessage ?: "خطأ غير معروف"}"
                             }
@@ -885,6 +890,32 @@ private fun Mk7lkoEditorApp() {
 }
 
 
+private fun saveEditorClips(context: android.content.Context, clips: List<EditorClip>) {
+    val array = org.json.JSONArray()
+    clips.forEach { clip ->
+        array.put(org.json.JSONObject().apply {
+            put("id", clip.id); put("uri", clip.uri.toString()); put("kind", clip.kind.name)
+            put("title", clip.title); put("durationMs", clip.durationMs)
+            put("trimStartMs", clip.trimStartMs); put("trimEndMs", clip.trimEndMs)
+            put("volume", clip.volume.toDouble())
+        })
+    }
+    context.getSharedPreferences("mk7lko_editor_project", android.content.Context.MODE_PRIVATE).edit().putString("clips_json", array.toString()).apply()
+}
+
+private fun loadEditorClips(context: android.content.Context): List<EditorClip> {
+    val raw = context.getSharedPreferences("mk7lko_editor_project", android.content.Context.MODE_PRIVATE).getString("clips_json", null) ?: return emptyList()
+    return runCatching {
+        val array = org.json.JSONArray(raw)
+        buildList {
+            for (index in 0 until array.length()) {
+                val item = array.getJSONObject(index)
+                val duration = item.optLong("durationMs", 0L)
+                add(EditorClip(item.getLong("id"), Uri.parse(item.getString("uri")), MediaKind.valueOf(item.getString("kind")), item.optString("title", "وسيط"), duration, item.optLong("trimStartMs", 0L).coerceIn(0L, duration), item.optLong("trimEndMs", duration).coerceIn(0L, duration), item.optDouble("volume", 1.0).toFloat()))
+            }
+        }
+    }.getOrElse { emptyList() }
+}
 private fun splitClipInTimeline(
     clips: androidx.compose.runtime.snapshots.SnapshotStateList<EditorClip>,
     clip: EditorClip,
