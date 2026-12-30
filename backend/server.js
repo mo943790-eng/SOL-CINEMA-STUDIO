@@ -33,6 +33,35 @@ app.post("/v1/generate-text", async (req, res) => {
 
 
 
+
+app.post("/v1/analyze-reference", async (req, res) => {
+  try {
+    if (!ai) return res.status(503).json({ error: "AI service is not configured on the server." });
+    const imageBase64 = String(req.body?.imageBase64 ?? "");
+    const mimeType = String(req.body?.mimeType ?? "");
+    const instruction = String(req.body?.instruction ?? "").trim();
+    if (!imageBase64 || !mimeType.startsWith("image/"))
+      return res.status(400).json({ error: "A valid reference image is required." });
+    if (imageBase64.length > 12000000)
+      return res.status(413).json({ error: "Reference image is too large." });
+
+    const response = await ai.models.generateContent({
+      model: process.env.GEMINI_VISION_MODEL || process.env.GEMINI_TEXT_MODEL || "gemini-3.5-flash-lite",
+      contents: [{
+        role: "user",
+        parts: [
+          { text: "Analyze this reference image for a film production brief. Describe only visible facts: subject, objects, layout, colors, lighting, text/signage, and camera viewpoint. Do not invent details. Explicitly state that the original image must remain unchanged and no objects may be added. User instruction: " + instruction },
+          { inlineData: { mimeType, data: imageBase64 } }
+        ]
+      }]
+    });
+    res.json({ text: response.text ?? "" });
+  } catch (error) {
+    console.error("Reference image analysis failed:", error);
+    res.status(502).json({ error: "Reference image analysis failed." });
+  }
+});
+
 // Faithfully translate image prompts before sending them to FLUX.
 async function prepareImagePrompt(originalPrompt) {
   if (!ai) return { prompt: originalPrompt, translated: false };
