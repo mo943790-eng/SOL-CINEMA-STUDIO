@@ -551,6 +551,10 @@ private fun Mk7lkoEditorApp() {
                         enabled = !aiBusy
                     )
 
+                    if (aiResult.isNotBlank()) {
+                        Text(aiResult, color = GoldAccent, fontSize = 12.sp)
+                    }
+
                     HorizontalDivider()
 
                     Text(
@@ -758,7 +762,7 @@ private fun Mk7lkoEditorApp() {
                             aiResult = "يرجى إدخال الرابط والنموذج والمفتاح والأمر."
                         } else {
                             aiBusy = true
-                            aiResult = "جارٍ إرسال الطلب..."
+                            aiResult = "تم الضغط على تنفيذ أمر AI. جارٍ الاتصال..."
 
                             val config = AIConfig(
                                 endpoint = aiEndpoint.trim(),
@@ -766,7 +770,15 @@ private fun Mk7lkoEditorApp() {
                                 model = aiModel.trim()
                             )
 
-                            val prompt = "$aiMode\n\n$aiPrompt"
+                            val effectivePrompt = aiPrompt.ifBlank {
+                                when (aiMode) {
+                                    "تعديل وتحسين الصور" -> "حلّل الصورة المطلوبة واقترح تحسين الإضاءة والألوان والحدة مع الحفاظ على العناصر الأصلية."
+                                    "تحويل الصورة إلى فيديو" -> "اكتب تصوراً لتحويل صورة إلى فيديو سينمائي مع الحفاظ على محتوى الصورة."
+                                    "تعديل وتحسين الفيديو" -> "حلّل الفيديو واقترح تحسينات للمونتاج والصورة والصوت."
+                                    else -> "اكتب تصوراً لفيديو قصير بناءً على وصف المستخدم."
+                                }
+                            }
+                            val prompt = "$aiMode\n\n$effectivePrompt"
 
                             Thread {
                                 val result = runCatching {
