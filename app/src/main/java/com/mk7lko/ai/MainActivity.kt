@@ -1,8 +1,14 @@
 package com.mk7lko.ai
 
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+
 import android.net.Uri
 import android.media.MediaPlayer
+import android.media.MediaMetadataRetriever
 import android.os.Bundle
+import java.io.File
 import android.widget.ImageView
 import android.widget.VideoView
 import androidx.activity.ComponentActivity
@@ -10,9 +16,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -43,8 +52,41 @@ private data class EditorClip(
     val id: Long,
     val uri: Uri,
     val kind: MediaKind,
-    val title: String
+    val title: String,
+    val durationMs: Long = 0L,
+    val trimStartMs: Long = 0L,
+    val trimEndMs: Long = durationMs,
+    val volume: Float = 1f
 )
+
+
+private fun createEditorClip(
+    context: android.content.Context,
+    id: Long,
+    uri: Uri,
+    kind: MediaKind,
+    title: String
+): EditorClip {
+    val duration = if (kind == MediaKind.IMAGE) 5000L else runCatching {
+        MediaMetadataRetriever().use { retriever ->
+            retriever.setDataSource(context, uri)
+            retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_DURATION
+            )?.toLongOrNull() ?: 0L
+        }
+    }.getOrDefault(0L)
+
+    return EditorClip(
+        id = id,
+        uri = uri,
+        kind = kind,
+        title = title,
+        durationMs = duration,
+        trimStartMs = 0L,
+        trimEndMs = duration,
+        volume = 1f
+    )
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,26 +106,50 @@ private fun Mk7lkoEditorApp() {
     var audioPlaying by remember { mutableStateOf(false) }
     var textLayer by remember { mutableStateOf("") }
     var showTextDialog by remember { mutableStateOf(false) }
+    var showAiStudioDialog by remember { mutableStateOf(false) }
+    var aiPrompt by remember { mutableStateOf("") }
+    var aiMode by remember { mutableStateOf("تحويل النص إلى فيديو") }
+    var aiEndpoint by remember { mutableStateOf("") }
+    var aiModel by remember { mutableStateOf("") }
+    var aiApiKey by remember { mutableStateOf("") }
+    var aiBusy by remember { mutableStateOf(false) }
+    var aiResult by remember { mutableStateOf("") }
+    var generatedVideoUri by remember { mutableStateOf<Uri?>(null) }
+
     var notice by remember { mutableStateOf("ابدأ بإضافة فيديو أو صورة إلى مشروعك.") }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var trimStartSeconds by remember { mutableStateOf("0") }
+    var trimEndSeconds by remember { mutableStateOf("10") }
+    var exporting by remember { mutableStateOf(false) }
+
 
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
                 context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            val clip = EditorClip(System.currentTimeMillis(), uri, MediaKind.VIDEO, "فيديو ${clips.count { it.kind == MediaKind.VIDEO } + 1}")
+            val clip = createEditorClip(context, System.currentTimeMillis(), uri, MediaKind.VIDEO, "فيديو ${clips.count { it.kind == MediaKind.VIDEO } + 1}")
             clips.add(clip)
             selectedClipId = clip.id
             playing = false
             notice = "تمت إضافة الفيديو إلى الخط الزمني."
         }
     }
+    val aiVideoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            generatedVideoUri = uri
+            aiResult = "تم اختيار فيديو AI. يمكنك معاينته أو حفظه أو إضافته للمونتاج."
+        }
+    }
+
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
                 context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            val clip = EditorClip(System.currentTimeMillis(), uri, MediaKind.IMAGE, "صورة ${clips.count { it.kind == MediaKind.IMAGE } + 1}")
+            val clip = createEditorClip(context, System.currentTimeMillis(), uri, MediaKind.IMAGE, "صورة ${clips.count { it.kind == MediaKind.IMAGE } + 1}")
             clips.add(clip)
             selectedClipId = clip.id
             notice = "تمت إضافة الصورة إلى الخط الزمني."
@@ -91,7 +157,7 @@ private fun Mk7lkoEditorApp() {
     }
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            val clip = EditorClip(System.currentTimeMillis(), uri, MediaKind.AUDIO, "صوت ${clips.count { it.kind == MediaKind.AUDIO } + 1}")
+            val clip = createEditorClip(context, System.currentTimeMillis(), uri, MediaKind.AUDIO, "صوت ${clips.count { it.kind == MediaKind.AUDIO } + 1}")
             clips.add(clip)
             selectedClipId = clip.id
             notice = "تمت إضافة ملف الصوت إلى مسار الصوت."
@@ -131,8 +197,14 @@ private fun Mk7lkoEditorApp() {
                     Text("MK7LKO AI", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                     Text("استوديو تحرير الفيديو", color = MutedText, fontSize = 11.sp)
                 }
-                TextButton(onClick = { notice = "التصدير النهائي سيُربط بمحرك Media3 Transformer بعد استكمال إعدادات القص والطبقات." }) {
-                    Text("تصدير", color = GoldAccent, fontWeight = FontWeight.Bold)
+                TextButton(onClick = {
+                    if (selected?.kind == MediaKind.VIDEO) {
+                        showExportDialog = true
+                    } else {
+                        notice = "اختر مقطع فيديو أولاً للتصدير."
+                    }
+                }, enabled = !exporting) {
+                    Text(if (exporting) "جارٍ التصدير..." else "تصدير", color = GoldAccent, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -292,6 +364,7 @@ private fun Mk7lkoEditorApp() {
                             }
                     }
                     ToolChip("＋ نص") { showTextDialog = true }
+                    ToolChip("✨ استوديو AI") { showAiStudioDialog = true }
                 }
                 Spacer(Modifier.height(12.dp))
 
@@ -321,7 +394,16 @@ private fun Mk7lkoEditorApp() {
                                 notice = "تم حذف العنصر من المشروع فقط. الملف الأصلي لم يُحذف."
                             },
                             onMoveUp = { moveClipWithinTrack(clips, clip, -1) },
-                            onMoveDown = { moveClipWithinTrack(clips, clip, 1) }
+                            onMoveDown = { moveClipWithinTrack(clips, clip, 1) },
+                            onTrimChange = { start, end ->
+                                val index = clips.indexOfFirst { it.id == clip.id }
+                                if (index >= 0) {
+                                    clips[index] = clips[index].copy(
+                                        trimStartMs = start,
+                                        trimEndMs = end
+                                    )
+                                }
+                            }
                         )
                     }
                     item {
@@ -336,7 +418,16 @@ private fun Mk7lkoEditorApp() {
                                     notice = "تم حذف مسار الصوت من المشروع."
                                 },
                                 onMoveUp = { moveClipWithinTrack(clips, clip, -1) },
-                                onMoveDown = { moveClipWithinTrack(clips, clip, 1) }
+                                onMoveDown = { moveClipWithinTrack(clips, clip, 1) },
+                            onTrimChange = { start, end ->
+                                val index = clips.indexOfFirst { it.id == clip.id }
+                                if (index >= 0) {
+                                    clips[index] = clips[index].copy(
+                                        trimStartMs = start,
+                                        trimEndMs = end
+                                    )
+                                }
+                            }
                             )
                         }
                     }
@@ -386,6 +477,372 @@ private fun Mk7lkoEditorApp() {
             }
         )
     }
+
+    if (showAiStudioDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!aiBusy) showAiStudioDialog = false
+            },
+            title = {
+                Text("✨ استوديو MK7LKO AI", color = GoldAccent)
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    Text("إعداد اتصال الذكاء الاصطناعي", color = GoldAccent)
+
+                    OutlinedTextField(
+                        value = aiEndpoint,
+                        onValueChange = { aiEndpoint = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("رابط API") },
+                        placeholder = {
+                            Text("https://.../v1/chat/completions")
+                        },
+                        singleLine = true,
+                        enabled = !aiBusy
+                    )
+
+                    OutlinedTextField(
+                        value = aiModel,
+                        onValueChange = { aiModel = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("اسم النموذج") },
+                        singleLine = true,
+                        enabled = !aiBusy
+                    )
+
+                    OutlinedTextField(
+                        value = aiApiKey,
+                        onValueChange = { aiApiKey = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("مفتاح API") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        enabled = !aiBusy
+                    )
+
+                    HorizontalDivider()
+
+                    Text(
+                        "اختر المهمة المطلوبة",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    listOf(
+                        "تحويل النص إلى فيديو",
+                        "تحويل الصورة إلى فيديو",
+                        "تعديل وتحسين الصور",
+                        "تعديل وتحسين الفيديو"
+                    ).forEach { mode ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !aiBusy) {
+                                    aiMode = mode
+                                }
+                                .background(
+                                    if (aiMode == mode) Color(0xFF49402D)
+                                    else PanelBg,
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = aiMode == mode,
+                                onClick = {
+                                    if (!aiBusy) aiMode = mode
+                                },
+                                enabled = !aiBusy
+                            )
+                            Text(mode, color = Color.White, fontSize = 13.sp)
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = aiPrompt,
+                        onValueChange = { aiPrompt = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("وصفك أو أوامرك") },
+                        placeholder = {
+                            Text("اكتب وصف المشهد أو التعديل...")
+                        },
+                        minLines = 3,
+                        enabled = !aiBusy
+                    )
+
+                    if (aiBusy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            color = GoldAccent
+                        )
+                        Text("جارٍ الاتصال بخدمة AI...", color = GoldAccent)
+                    }
+
+                    if (aiResult.isNotBlank()) {
+                        Text(
+                            aiResult,
+                            color = Color.White,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    Text(
+                        "إدارة فيديو الذكاء الاصطناعي",
+                        color = GoldAccent,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Button(
+                        onClick = {
+                            aiVideoPicker.launch(arrayOf("video/mp4", "video/*"))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("اختيار فيديو AI من الهاتف")
+                    }
+
+                    if (generatedVideoUri != null) {
+                        Text(
+                            "فيديو جاهز للإدارة",
+                            color = Color(0xFF81C784)
+                        )
+
+                        Button(
+                            onClick = {
+                                runCatching {
+                                    val intent = android.content.Intent(
+                                        android.content.Intent.ACTION_VIEW
+                                    ).apply {
+                                        setDataAndType(
+                                            generatedVideoUri,
+                                            "video/mp4"
+                                        )
+                                        addFlags(
+                                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                        )
+                                    }
+                                    context.startActivity(intent)
+                                }.onFailure {
+                                    aiResult = "تعذرت معاينة الفيديو: ${it.message}"
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("▶ معاينة الفيديو")
+                        }
+
+                        Button(
+                            onClick = {
+                                val uri = generatedVideoUri
+                                Thread {
+                                    val result = runCatching {
+                                        AIVideoSaver.saveToGalleryUri(context, uri!!)
+                                    }
+                                    Handler(Looper.getMainLooper()).post {
+                                        aiResult = result.fold(
+                                            { "تم حفظ الفيديو في Movies/MK7LKO AI" },
+                                            { "فشل الحفظ: ${it.message}" }
+                                        )
+                                    }
+                                }.start()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("حفظ الفيديو في معرض الهاتف")
+                        }
+
+                        Button(
+                            onClick = {
+                                val uri = generatedVideoUri
+                                if (uri != null) {
+                                    val clip = createEditorClip(
+                                        context,
+                                        System.currentTimeMillis(),
+                                        uri,
+                                        MediaKind.VIDEO,
+                                        "فيديو AI"
+                                    )
+                                    clips.add(clip)
+                                    selectedClipId = clip.id
+                                    playing = false
+                                    notice = "تمت إضافة فيديو AI إلى الخط الزمني."
+                                    aiResult = notice
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("إضافة إلى الخط الزمني")
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    val intent = android.content.Intent(
+                                        android.content.Intent.ACTION_SEND
+                                    ).apply {
+                                        type = "video/mp4"
+                                        putExtra(
+                                            android.content.Intent.EXTRA_STREAM,
+                                            generatedVideoUri
+                                        )
+                                        addFlags(
+                                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                        )
+                                    }
+                                    context.startActivity(
+                                        android.content.Intent.createChooser(
+                                            intent,
+                                            "مشاركة فيديو MK7LKO AI"
+                                        )
+                                    )
+                                }.onFailure {
+                                    aiResult = "تعذرت المشاركة: ${it.message}"
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("مشاركة الفيديو")
+                        }
+                    }
+
+                    Text(
+                        "المحرك الحالي ينفذ طلبات AI النصية المتوافقة مع واجهة Chat Completions. توليد الصور والفيديو يحتاج واجهات مزود متخصصة.",
+                        color = MutedText,
+                        fontSize = 11.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !aiBusy,
+                    onClick = {
+                        if (aiEndpoint.isBlank() ||
+                            aiModel.isBlank() ||
+                            aiApiKey.isBlank() ||
+                            aiPrompt.isBlank()
+                        ) {
+                            aiResult = "يرجى إدخال الرابط والنموذج والمفتاح والأمر."
+                        } else {
+                            aiBusy = true
+                            aiResult = "جارٍ إرسال الطلب..."
+
+                            val config = AIConfig(
+                                endpoint = aiEndpoint.trim(),
+                                apiKey = aiApiKey.trim(),
+                                model = aiModel.trim()
+                            )
+
+                            val prompt = "$aiMode\n\n$aiPrompt"
+
+                            Thread {
+                                val result = runCatching {
+                                    AIEngine.execute(config, prompt)
+                                }
+
+                                Handler(Looper.getMainLooper()).post {
+                                    aiBusy = false
+                                    aiResult = result.fold(
+                                        { "رد الذكاء الاصطناعي:\n$it" },
+                                        { "تعذر تنفيذ الطلب:\n${it.message}" }
+                                    )
+                                }
+                            }.start()
+                        }
+                    }
+                ) {
+                    Text("تنفيذ أمر AI")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !aiBusy,
+                    onClick = { showAiStudioDialog = false }
+                ) {
+                    Text("إغلاق")
+                }
+            }
+        )
+    }
+
+    if (showExportDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!exporting) showExportDialog = false },
+            title = { Text("قص وتصدير الفيديو") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("أدخل بداية ونهاية المقطع بالثواني.")
+                    OutlinedTextField(
+                        value = trimStartSeconds,
+                        onValueChange = { trimStartSeconds = it },
+                        label = { Text("بداية القص بالثواني") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = trimEndSeconds,
+                        onValueChange = { trimEndSeconds = it },
+                        label = { Text("نهاية القص بالثواني") },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val manualStart = trimStartSeconds.toDoubleOrNull()
+                    val manualEnd = trimEndSeconds.toDoubleOrNull()
+                    val video = selected
+                    val startMs = if (video != null && video.durationMs > 0L) {
+                        video.trimStartMs
+                    } else {
+                        ((manualStart ?: -1.0) * 1000).toLong()
+                    }
+                    val endMs = if (video != null && video.durationMs > 0L) {
+                        video.trimEndMs
+                    } else {
+                        ((manualEnd ?: -1.0) * 1000).toLong()
+                    }
+                    if (video?.kind != MediaKind.VIDEO || startMs < 0L || endMs <= startMs) {
+                        notice = "أدخل أوقات قص صحيحة."
+                    } else {
+                        exporting = true
+                        showExportDialog = false
+                        val output = File(
+                            context.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES),
+                            "MK7LKO_${System.currentTimeMillis()}.mp4"
+                        )
+                        ExportEngine.trimVideo(
+                            context, video.uri,
+                            startMs,
+                            endMs,
+                            output
+                        ) { result ->
+                            exporting = false
+                            result.fold(
+                                onSuccess = { notice = "تم التصدير: ${it.absolutePath}" },
+                                onFailure = { notice = "فشل التصدير: ${it.message ?: "خطأ غير معروف"}" }
+                            )
+                        }
+                        notice = "جارٍ تجهيز الفيديو للتصدير..."
+                    }
+                }) {
+                    Text("ابدأ التصدير")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showExportDialog = false },
+                    enabled = !exporting
+                ) { Text("إلغاء") }
+            }
+        )
+    }
+
 }
 
 
@@ -438,40 +895,81 @@ private fun ClipRow(
     onSelect: () -> Unit,
     onDelete: () -> Unit,
     onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit
+    onMoveDown: () -> Unit,
+    onTrimChange: (Long, Long) -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth()
-            .background(if (selected) Color(0xFF49402D) else Color(0xFF292932), RoundedCornerShape(8.dp))
-            .clickable(onClick = onSelect)
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .background(
+                if (selected) Color(0xFF49402D) else Color(0xFF292932),
+                RoundedCornerShape(8.dp)
+            )
+            .padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
-        Text(
-            when (clip.kind) {
-                MediaKind.VIDEO -> "▶"
-                MediaKind.IMAGE -> "▧"
-                MediaKind.AUDIO -> "♫"
-            },
-            color = GoldAccent,
-            fontSize = 17.sp
-        )
-        Spacer(Modifier.width(9.dp))
-        Text(clip.title, color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        TextButton(
-            onClick = onMoveUp,
-            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onSelect),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("↑", color = GoldAccent, fontSize = 16.sp)
+            Text(
+                when (clip.kind) {
+                    MediaKind.VIDEO -> "▶"
+                    MediaKind.IMAGE -> "▧"
+                    MediaKind.AUDIO -> "♫"
+                },
+                color = GoldAccent,
+                fontSize = 17.sp
+            )
+            Spacer(Modifier.width(9.dp))
+            Text(
+                clip.title,
+                color = Color.White,
+                fontSize = 12.sp,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            TextButton(onClick = onMoveUp, contentPadding = PaddingValues(2.dp)) {
+                Text("↑", color = GoldAccent, fontSize = 16.sp)
+            }
+            TextButton(onClick = onMoveDown, contentPadding = PaddingValues(2.dp)) {
+                Text("↓", color = GoldAccent, fontSize = 16.sp)
+            }
+            TextButton(onClick = onDelete, contentPadding = PaddingValues(4.dp)) {
+                Text("حذف", color = Color(0xFFFF8A80), fontSize = 11.sp)
+            }
         }
-        TextButton(
-            onClick = onMoveDown,
-            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)
-        ) {
-            Text("↓", color = GoldAccent, fontSize = 16.sp)
-        }
-        TextButton(onClick = onDelete, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
-            Text("حذف", color = Color(0xFFFF8A80), fontSize = 11.sp)
+
+        if (clip.durationMs > 0L) {
+            val duration = clip.durationMs.toFloat()
+            val start = clip.trimStartMs.coerceIn(0L, clip.durationMs).toFloat()
+            val end = clip.trimEndMs.coerceIn(clip.trimStartMs.coerceIn(0L, clip.durationMs), clip.durationMs).toFloat()
+
+            Text(
+                "اسحب المقبضين لتحديد القص",
+                color = MutedText,
+                fontSize = 10.sp
+            )
+            RangeSlider(
+                value = start..end,
+                onValueChange = { range ->
+                    val newStart = range.start.toLong().coerceIn(0L, clip.durationMs)
+                    val newEnd = range.endInclusive.toLong().coerceIn(newStart, clip.durationMs)
+                    onTrimChange(newStart, newEnd)
+                },
+                valueRange = 0f..duration,
+                modifier = Modifier.fillMaxWidth().height(34.dp)
+            )
+            Text(
+                "البداية: ${clip.trimStartMs / 1000.0} ث  |  النهاية: ${clip.trimEndMs / 1000.0} ث",
+                color = GoldAccent,
+                fontSize = 10.sp
+            )
+        } else {
+            Text(
+                "مدة المقطع غير متاحة للقص حاليًا",
+                color = MutedText,
+                fontSize = 10.sp
+            )
         }
     }
 }
