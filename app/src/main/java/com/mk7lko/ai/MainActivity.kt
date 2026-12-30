@@ -172,13 +172,18 @@ private fun Mk7lkoEditorApp() {
             notice = "تمت إضافة الصورة إلى الخط الزمني."
         }
     }
-    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    // استخدام منتقي الملفات العام للمحتوى الصوتي؛ بعض تطبيقات الملفات لا تعرض
+    // ACTION_OPEN_DOCUMENT مع audio/* على كل الأجهزة.
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            val clip = createEditorClip(context, System.currentTimeMillis(), uri, MediaKind.AUDIO, "ملف صوت")
-            clips.add(clip)
-            selectedClipId = clip.id
-            notice = "تمت إضافة ملف الصوت إلى مسار الصوت."
+            runCatching {
+                val clip = createEditorClip(context, System.currentTimeMillis(), uri, MediaKind.AUDIO, "ملف صوت")
+                clips.add(clip)
+                selectedClipId = clip.id
+                notice = "تمت إضافة ملف الصوت إلى مسار الصوت."
+            }.onFailure { error ->
+                notice = "تعذر إضافة ملف الصوت: ${error.localizedMessage ?: "خطأ غير معروف"}"
+            }
         } else {
             notice = "لم يتم اختيار ملف صوت."
         }
